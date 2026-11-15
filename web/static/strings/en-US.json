@@ -1664,6 +1664,7 @@
         "emptyMedia": "No media yet. Use the upload button in the top right.",
         "loadEarlier": "Load earlier…",
         "emptyFavorites": "No media in Personal Favorites yet",
+        "memoriesSyncFailed": "Could not sync memories. Please try again.",
         "emptyMemories": "No memories yet. Media you view will appear here.",
         "videoBookmarks": "Video bookmarks",
         "videoBookmarkHelp": "Use the number keys 1–0 to add or jump to bookmarks",

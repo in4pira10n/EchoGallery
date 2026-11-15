@@ -1664,6 +1664,7 @@
         "emptyMedia": "还没有媒体，点击右上角上传吧",
         "loadEarlier": "加载更早内容…",
         "emptyFavorites": "还没有加入个人收藏的媒体",
+        "memoriesSyncFailed": "回忆同步失败，请重试。",
         "emptyMemories": "还没有回忆，浏览一些照片或视频后会出现在这里",
         "videoBookmarks": "视频书签",
         "videoBookmarkHelp": "按键盘上方 1-0 可添加或跳转",

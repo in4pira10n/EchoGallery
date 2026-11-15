@@ -470,8 +470,6 @@ const videoPosterPlaceholder = `data:image/svg+xml;charset=UTF-8,${encodeURIComp
 const supportedImageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.heics', '.heifs', '.hif'];
 const supportedVideoExtensions = ['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.wmv', '.wma', '.ts', '.mts', '.m2ts', '.mpg', '.mpeg', '.3gp', '.3g2', '.ogv'];
 const browserUnsupportedVideoExtensions = ['.wmv', '.wma'];
-const memoriesStorageKey = 'echogallery_memories_v1';
-const memoriesMigrationStorageKey = 'echogallery_memories_scoped_migrated_v1';
 const mediaKindFilterStorageKey = 'echogallery_media_kind_filter_v1';
 const albumKindFilterStorageKey = 'echogallery_album_kind_filter_v1';
 const timelineOrderStorageKey = 'echogallery_timeline_order_v1';
@@ -2025,6 +2023,9 @@ function resetMediaFilteredViewState() {
   state.trashHasMore = true;
   state.trashLoaded = false;
   state.memoriesLoaded = false;
+  state.memoriesLoading = false;
+  state.memoryPhotos = [];
+  memoryLoadRequest++;
 }
 function videoBookmarkKey(photo) {
   if (!photo) return '';
@@ -6416,7 +6417,6 @@ const state = {
   photoWallShowNames: false,
   randomAlbumAutoLoadPaused: false,
   memoryPhotos: [],
-  memoryEntries: [],
   memoriesLoading: false,
   memoriesLoaded: false,
   settingsDirty: false,
@@ -12754,55 +12754,53 @@ async function loadMoreFavorites() {
   }
 }
 
-function loadMemoryEntries() {
+// Discard device-only history; the server starts a new user-scoped history.
+function clearLegacyMemoriesStorage() {
   try {
-    const scopedKey = currentMemoriesStorageKey();
-    let raw = localStorage.getItem(scopedKey);
-    if (raw == null && localStorage.getItem(memoriesMigrationStorageKey) !== '1') {
-      const legacy = localStorage.getItem(memoriesStorageKey);
-      if (legacy != null) {
-        raw = legacy;
-        localStorage.setItem(scopedKey, legacy);
-        localStorage.removeItem(memoriesStorageKey);
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index);
+      if (key === 'echogallery_memories_v1' || key?.startsWith('echogallery_memories_v1:')
+          || key === 'echogallery_memories_scoped_migrated_v1') {
+        localStorage.removeItem(key);
       }
-      localStorage.setItem(memoriesMigrationStorageKey, '1');
     }
-    const entries = JSON.parse(raw || '[]');
-    return Array.isArray(entries) ? entries.filter(entry => entry && entry.id).slice(0, 120) : [];
   } catch (_) {
-    return [];
+    // Storage access may be unavailable; server history remains usable.
   }
 }
-
-function currentMemoriesStorageKey() {
-  const username = String(state.serverSettings.current_username || 'default').trim() || 'default';
-  const library = String(state.serverSettings.active_library_id || '').trim()
-    || normalizePathForCompare(state.serverSettings.storage_path || '')
-    || 'default';
-  return `${memoriesStorageKey}:${encodeURIComponent(username)}:${encodeURIComponent(library)}`;
+clearLegacyMemoriesStorage();
+let memoryWriteQueue = Promise.resolve();
+let memoryRevision = 0;
+let memoryLoadRequest = 0;
+function currentMemoriesScope() {
+  return JSON.stringify([state.serverSettings.current_username || '', activeLibraryIdentity(state.serverSettings)]);
 }
-
-function saveMemoryEntries(entries) {
-  try {
-    localStorage.setItem(currentMemoriesStorageKey(), JSON.stringify((entries || []).slice(0, 120)));
-    return true;
-  } catch (error) {
-    console.warn("保存回忆记录失败", error);
-    return false;
-  }
+function queueMemoryWrite(method, uuid = '') {
+  const scope = currentMemoriesScope();
+  const data = { library_id: state.serverSettings.active_library_id || '', uuid };
+  memoryRevision++;
+  const operation = memoryWriteQueue.then(() => {
+    if (scope !== currentMemoriesScope()) return;
+    return api[method]('/api/media/memories', data, { keepalive: true });
+  });
+  memoryWriteQueue = operation.catch(() => {});
+  return operation;
+}
+function reportMemorySyncFailure(scope) {
+  if (scope !== currentMemoriesScope()) return;
+  state.memoriesLoaded = false;
+  showToast(copyText('app.interface.runtime.memoriesSyncFailed'));
 }
 
 function rememberPhoto(photo) {
-  if (!photo || !photo.id) return;
+  if (!photo || !photo.id || !photo.uuid) return;
   const id = Number(photo.id);
   if (!Number.isFinite(id) || id <= 0) return;
   if (state.lightboxLastRememberedPhotoID === id) return;
   state.lightboxLastRememberedPhotoID = id;
   const viewedAt = new Date().toISOString();
-  const entries = loadMemoryEntries().filter(entry => Number(entry.id) !== id);
-  entries.unshift({ id, viewed_at: viewedAt });
-  saveMemoryEntries(entries);
-  state.memoryEntries = entries.slice(0, 120);
+  const scope = currentMemoriesScope();
+  void queueMemoryWrite('post', photo.uuid).catch(() => reportMemorySyncFailure(scope));
   if (state.memoriesLoaded) {
     state.memoryPhotos = [
       { ...photo, memory_viewed_at: viewedAt },
@@ -12827,38 +12825,35 @@ async function renderMemories() {
       cancelText: copyText('app.interface.commonCancel'),
       danger: true,
     }))) return;
-    localStorage.removeItem(currentMemoriesStorageKey());
-    state.memoryEntries = [];
-    state.memoryPhotos = [];
-    renderMemories();
+    const scope = currentMemoriesScope();
+    try {
+      await queueMemoryWrite('del');
+      if (scope !== currentMemoriesScope()) return;
+      state.memoryPhotos = [];
+      state.memoriesLoaded = true;
+      if (state.view === 'memories') renderMemoryGroups();
+    } catch (_) { reportMemorySyncFailure(scope); }
   });
   $('#content').innerHTML = `<div id="memory-groups"></div>`;
-  if (state.memoriesLoaded) {
-    renderMemoryGroups();
-    return;
-  }
+  if (state.memoriesLoaded) renderMemoryGroups();
+  // Refresh on every entry so another device's views/clear are visible.
+  const scope = currentMemoriesScope();
+  const request = ++memoryLoadRequest;
   state.memoriesLoading = true;
-  state.memoryEntries = loadMemoryEntries();
-  const photos = [];
-  const liveEntries = [];
-  for (const entry of state.memoryEntries) {
-    try {
-      const photo = await api.get(`/api/media/${entry.id}`);
-      if (photo && photo.id) {
-        photo.memory_viewed_at = entry.viewed_at;
-        photos.push(photo);
-        liveEntries.push(entry);
-      }
-    } catch (_) {
-      // 媒体可能已被删除或移动到回收站，静默剔除历史项。
-    }
+  await memoryWriteQueue;
+  if (scope !== currentMemoriesScope() || request !== memoryLoadRequest || state.view !== 'memories') return;
+  const revision = memoryRevision;
+  try {
+    const data = await api.get(`/api/media/memories?library_id=${encodeURIComponent(state.serverSettings.active_library_id || '')}`);
+    if (scope !== currentMemoriesScope() || request !== memoryLoadRequest || state.view !== 'memories') return;
+    if (revision !== memoryRevision) return renderMemories();
+    state.memoryPhotos = data.photos || [];
+    state.memoriesLoaded = true;
+    renderMemoryGroups();
+  } catch (_) { reportMemorySyncFailure(scope); }
+  finally {
+    if (request === memoryLoadRequest) state.memoriesLoading = false;
   }
-  state.memoryEntries = liveEntries;
-  state.memoryPhotos = photos;
-  state.memoriesLoaded = true;
-  saveMemoryEntries(liveEntries);
-  renderMemoryGroups();
-  state.memoriesLoading = false;
 }
 
 function renderMemoryGroups() {
@@ -15199,8 +15194,6 @@ function removeDeletedPhotosFromUI(ids) {
   const removedAlbumPhotos = removePhotoIDsFromList(state.albumPhotos, idSet);
   removePhotoIDsFromList(state.memoryPhotos, idSet);
   removePhotoIDsFromList(state.lightboxPhotos, idSet);
-  state.memoryEntries = (state.memoryEntries || []).filter(entry => !idSet.has(Number(entry && entry.id)));
-  saveMemoryEntries(state.memoryEntries);
   if (removedFavorites) {
     state.favoriteTotal = Math.max(0, (state.favoriteTotal || 0) - removedFavorites);
   }
@@ -17714,7 +17707,7 @@ function lbRender() {
   state.videoSurfaceSwipe = null;
   state.lightboxSwipe = null;
   resetLightboxSwipeVisual();
-  rememberPhoto(p);
+  if ($('#lightbox')?.classList.contains('open')) rememberPhoto(p);
   resetLightboxFocusPoint();
   const img = $('#lb-img');
   const video = $('#lb-video');

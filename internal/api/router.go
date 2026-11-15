@@ -427,6 +427,9 @@ func NewRouterWithStaticWithLifecycleAndBuild(cfg *config.Config, staticFS fs.FS
 
 	media := r.Group("/api/media", authRequired, libraryRuntimeRequired)
 	{
+		media.GET("/memories", handleMemories(cfg, registrar))
+		media.POST("/memories", handleMemories(cfg, registrar))
+		media.DELETE("/memories", handleMemories(cfg, registrar))
 		media.GET("/albums", handleListAlbumsMedia(cfg, registrar))
 		media.POST("/albums", writableRequired, handleCreateAlbumMedia(cfg, registrar))
 		media.GET("/albums/:id/detail", handleGetAlbumDetail(cfg, registrar))
