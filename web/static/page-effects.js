@@ -12,11 +12,24 @@
     const style = getComputedStyle(element);
     return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0;
   }
-  function createEdgeFades({ container, controls, extension = 50 }) {
-    const doc = container.ownerDocument, view = doc.defaultView;
+  function createEdgeFadeLayer(doc) {
     const layer = doc.createElement('div');
     layer.className = 'page-edge-fades';
     layer.setAttribute('aria-hidden', 'true');
+    // Sibling masks preserve backdrop sampling; the color fades paint above them.
+    for (const edge of ['top', 'bottom']) {
+      for (let step = 0; step < 5; step++) {
+        const blur = doc.createElement('span');
+        blur.dataset.edge = edge;
+        blur.dataset.step = String(step);
+        layer.append(blur);
+      }
+    }
+    return layer;
+  }
+  function createEdgeFades({ container, controls, extension = 50 }) {
+    const doc = container.ownerDocument, view = doc.defaultView;
+    const layer = createEdgeFadeLayer(doc);
     container.append(layer);
     let frame = 0, destroyed = false;
     const tracked = new Set();
@@ -280,7 +293,7 @@
       view.removeEventListener('resize', resize); view.removeEventListener('blur', reset); view.removeEventListener('pagehide', reset);
     } };
   }
-  const api = { edgeFadeHeights, createEdgeFades, preparePreviewTree, capturePage, swipeDecision, springStep, installSwipeBack };
+  const api = { edgeFadeHeights, createEdgeFadeLayer, createEdgeFades, preparePreviewTree, capturePage, swipeDecision, springStep, installSwipeBack };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else global.EchoPageEffects = api;
 })(typeof window === 'object' ? window : globalThis);

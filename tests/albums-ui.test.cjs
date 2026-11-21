@@ -48,7 +48,7 @@ test('root album listing keeps user albums and folders side by side and filters 
       albumKindFilter: 'all',
       albumChildrenIndex: null,
       albums: [
-        { id: 1, name: '根目录', source_kind: 'folder', source_rel_path: '', description: '自动从文件夹导入' },
+        { id: 1, name: '根目录', source_kind: 'folder', source_rel_path: '', description: '自动从文件夹导入', photo_count: 1 },
         { id: 2, name: '2024', source_kind: 'folder', source_rel_path: 'Trips/2024' },
         { id: 3, name: 'Trips', source_kind: 'folder', source_rel_path: 'Trips' },
         { id: 4, name: '用户相册', source_kind: '', source_rel_path: '', description: '' },
@@ -70,6 +70,36 @@ test('root album listing keeps user albums and folders side by side and filters 
   assert.deepEqual(Array.from(folders).sort(), [1, 3]);
   assert.deepEqual(Array.from(users), [4]);
   assert.deepEqual(Array.from(nested), [2]);
+});
+
+test('root entry disappears after its last media is removed and returns when media is added', () => {
+  for (const title of ['根目录', 'Root']) {
+    const root = { id: 1, name: '根目录', source_kind: 'folder', source_rel_path: '', photo_count: 1 };
+    const emptyFolder = { id: 2, name: '根目录', source_kind: 'folder', source_rel_path: '根目录', photo_count: 0 };
+    const personal = { id: 3, name: 'Root', source_kind: '', photo_count: 0 };
+    const context = vm.createContext({
+      copyText: key => ({
+        'app.interface.s_18755acbbb': title,
+        'app.interface.s_326155a897': '自动从文件夹导入',
+      }[key] || key),
+      state: { albumKindFilter: 'all', albumChildrenIndex: null, albums: [root, emptyFolder, personal] },
+    });
+    loadFunctions(context, [
+      'normalizeAlbumKindFilter', 'isFolderAlbum', 'normalizeAlbumPath', 'folderAlbumPath',
+      'albumRelativeAddress', 'albumParentPath', 'isRootFolderAlbum', 'compareAlbumsByPath',
+      'albumMatchesKindFilter', 'buildAlbumChildrenIndex', 'clearAlbumChildrenIndex', 'albumChildrenForParent',
+    ]);
+    const ids = () => Array.from(context.albumChildrenForParent(''), album => album.id);
+    assert.equal(context.isRootFolderAlbum(root), true);
+    assert.ok(ids().includes(root.id));
+    root.photo_count = 0;
+    context.clearAlbumChildrenIndex();
+    assert.deepEqual(ids().sort(), [2, 3], 'empty physical folders and personal albums remain visible');
+    assert.equal(context.state.albums.includes(root), true, 'the reusable root record is preserved');
+    root.photo_count = 1;
+    context.clearAlbumChildrenIndex();
+    assert.equal(ids()[0], root.id);
+  }
 });
 
 test('user album detail does not render the root album grid as child folders', () => {

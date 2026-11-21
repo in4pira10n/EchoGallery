@@ -227,15 +227,32 @@ test('library changes revoke old ownership and separate otherwise identical medi
   h.context.resetMediaLoadingRuntime();
 });
 
-test('actual lightbox render reuses the neighbor download and releases it on rapid navigation', async () => {
+function lightboxHarness() {
   const h = appHarness();
   const photos = [1, 2, 3].map(id => ({ id, original_name: String(id), media_kind: 'image' }));
-  h.context.queueMediaPrefetch(photos, 0); h.flush();
-  const image = { dataset: {}, classList: { remove() {} }, removeAttribute(name) { delete this[name]; } };
+  let decodeImage = () => Promise.resolve();
+  const stagedImages = [];
+  const makeImage = () => ({ dataset: {}, style: { cssText: '' }, className: 'lightbox-img',
+    classList: { remove() {} }, removeAttribute(name) { delete this[name]; },
+    cloneNode() {
+      const incoming = makeImage();
+      incoming.dataset = { ...this.dataset };
+      incoming.style.cssText = this.style.cssText;
+      stagedImages.push(incoming);
+      return incoming;
+    },
+    decode() { return decodeImage(this); },
+    replaceWith(incoming) {
+      assert.equal(this, image);
+      this.isConnected = false; incoming.isConnected = true; image = incoming;
+    },
+  });
+  let image = makeImage();
+  Object.assign(image, { src: 'blob:previous', id: 'lb-img', isConnected: true });
   const video = { classList: { add() {} }, pause() {}, removeAttribute() {}, load() {} };
   h.lightbox.open = true;
   h.context.$ = selector => ({ '#lb-img': image, '#lb-video': video, '#lightbox': h.lightbox }[selector]
-    || { classList: { toggle() {} } });
+    || { classList: { toggle() {}, contains: () => true } });
   Object.assign(h.context.state, { lightboxPhotos: photos, lightboxIndex: 1, lightboxPlaybackToken: 0 });
   for (const name of ['cancelVideoSoundtrackRequest', 'resetLightboxSwipeVisual', 'rememberPhoto',
     'resetLightboxFocusPoint', 'setLightboxMediaLoading', 'syncTouchPlaybackButton', 'clearLightboxMediaSession',
@@ -247,15 +264,83 @@ test('actual lightbox render reuses the neighbor download and releases it on rap
   h.context.window.EchoGalleryLightbox = { displayFilename: value => value };
   const render = source.match(/^function lbRender\([^]*?^}/m);
   vm.runInContext(render[0], h.context);
+  vm.runInContext('let lightboxSwipeRevision = 1;', h.context);
+  return { ...h, photos, get image() { return image; }, stagedImages, setDecode(fn) { decodeImage = fn; } };
+}
+
+test('actual lightbox render reuses the neighbor download and releases it on rapid navigation', async () => {
+  const h = lightboxHarness();
+  const { photos, image } = h;
+  h.context.queueMediaPrefetch(photos, 0); h.flush();
   h.context.lbRender();
+  assert.equal(image.src, 'blob:previous', 'keep the bitmap until its replacement is ready');
   assert.equal(h.calls.filter(c => c.url === '/full/2').length, 1);
   assert.equal(h.calls[0].signal.aborted, false);
   h.context.state.lightboxIndex = 2; h.context.lbRender(); await tick();
   assert.equal(h.calls[0].signal.aborted, true);
   h.calls.filter(c => !c.signal.aborted).forEach(c => c.finish()); await tick();
-  assert.match(image.src, /^blob:/);
-  assert.equal(image.dataset.previewStage, 'full');
+  assert.match(h.image.src, /^blob:/);
+  assert.equal(image.src, undefined, 'the detached thumbnail releases its bitmap after replacement');
+  assert.equal(h.image.dataset.previewStage, 'full');
   assert.equal(h.loader.stats().pinned, 1);
+  h.context.resetMediaLoadingRuntime();
+});
+
+test('full image decodes in a separate element while the visible thumbnail remains intact', async () => {
+  const h = lightboxHarness();
+  let decoded, resets = 0;
+  h.setDecode(() => new Promise(resolve => { decoded = resolve; }));
+  h.context.resetLightboxSwipeVisual = () => { resets++; };
+  h.context.lbRender({ swipeRevision: 1, swipePreviewURL: 'blob:landing' });
+  const visible = h.image;
+  h.calls.find(c => c.url === '/full/2').finish(); await tick();
+  const incoming = h.stagedImages[0];
+  assert.notEqual(incoming, visible);
+  assert.equal(h.image, visible);
+  assert.equal(visible.src, 'blob:landing', 'the visible source never changes during full-image decode');
+  assert.equal(resets, 0);
+  // Gestures and zoom can change while decoding; commit must preserve them.
+  visible.className = 'lightbox-img lightbox-swipe-active';
+  visible.style.cssText = 'width:375px;height:250px;opacity:0';
+  decoded(); await tick();
+  assert.equal(h.image, incoming);
+  assert.equal(incoming.className, visible.className);
+  assert.equal(incoming.style.cssText, visible.style.cssText);
+  assert.equal(incoming.dataset.previewStage, 'full');
+  assert.equal(resets, 1);
+  const fullURL = incoming.src;
+  h.calls.find(c => c.url === '/thumb/2').finish(); await tick();
+  assert.equal(h.image.src, fullURL, 'a late thumbnail must not overwrite the committed full image');
+  h.context.resetMediaLoadingRuntime();
+});
+
+test('a slow full image from the previous handoff cannot clear a new swipe', async () => {
+  const h = lightboxHarness();
+  let decoded, resets = 0;
+  h.setDecode(() => new Promise(resolve => { decoded = resolve; }));
+  h.context.resetLightboxSwipeVisual = () => { resets++; };
+  h.context.lbRender({ swipeRevision: 1, swipePreviewURL: 'blob:landing' });
+  h.calls.find(c => c.url === '/full/2').finish(); await tick();
+  vm.runInContext('lightboxSwipeRevision++', h.context);
+  decoded(); await tick();
+  assert.equal(resets, 0);
+  h.context.resetMediaLoadingRuntime();
+});
+
+test('navigation cancels the detached full image and never commits a stale decode', async () => {
+  const h = lightboxHarness();
+  let decoded;
+  h.setDecode(() => new Promise(resolve => { decoded = resolve; }));
+  h.context.lbRender();
+  const visible = h.image;
+  h.calls.find(c => c.url === '/full/2').finish(); await tick();
+  const incoming = h.stagedImages[0];
+  assert.ok(incoming.src);
+  h.context.state.lightboxIndex = 2;
+  h.context.lbRender();
+  assert.equal(incoming.src, undefined, 'release the obsolete decoder immediately');
+  decoded(); await tick();
+  assert.equal(h.image, visible, 'the stale element never replaces the new selection');
   h.context.resetMediaLoadingRuntime();
 });
 

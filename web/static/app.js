@@ -4149,12 +4149,13 @@ function setLightboxSwipePreviewImage(selector, photo, options = {}) {
   image.removeAttribute('src');
   image.classList.toggle('is-empty', !photo);
   if (!photo) return;
-  if (options.current && !isVideoMedia(photo) && $('#lb-img')?.currentSrc) {
-    image.src = $('#lb-img').currentSrc; return;
-  }
-  const spec = mediaResourceSpec(photo, 'thumb');
+  const currentImage = options.current && !isVideoMedia(photo) ? $('#lb-img') : null;
+  // Own the displayed resource as well: a copied blob URL can otherwise be
+  // revoked when navigation releases the main image under memory pressure.
+  const spec = mediaResourceSpec(photo, currentImage?.dataset.previewStage === 'full' ? 'full' : 'thumb');
   const handle = runtime.loader.acquire(spec.key, spec.url, 1);
   runtime.swipe.set(selector, handle);
+  if (currentImage?.getAttribute('src')) image.src = currentImage.getAttribute('src');
   handle.promise.then(result => {
     if (runtime !== mediaLoadRuntime || runtime.swipe.get(selector) !== handle || document.hidden
         || runtime.library !== activeLibraryIdentity(state.serverSettings)) return;
@@ -4173,6 +4174,8 @@ function releaseLightboxSwipeImages() {
 }
 
 const lightboxSwipeAnimationMs = 380;
+let lightboxSwipeRevision = 0;
+let lightboxSwipeResetTimer = 0;
 
 function lightboxSwipeDividerTranslate(x, width, direction) {
   if (direction > 0) return x + width / 2;
@@ -4198,6 +4201,8 @@ function setLightboxSwipePreviewTransform(x, animate = false, direction = 0) {
 function setupLightboxSwipePreview(swipe) {
   const strip = $('#lb-swipe-strip');
   if (!strip || !swipe) return;
+  clearTimeout(lightboxSwipeResetTimer);
+  swipe.revision = ++lightboxSwipeRevision;
   strip.style.removeProperty('--lightbox-swipe-duration');
   strip.dataset.swipeWidth = String(Math.max(1, Number(swipe.width) || window.innerWidth || 1));
   setLightboxSwipePreviewImage('#lb-swipe-prev', state.lightboxPhotos[state.lightboxIndex - 1]);
@@ -4217,10 +4222,12 @@ function refreshLightboxSwipePreviewNeighbor(index) {
 function resetLightboxSwipePreview({ animate = false, direction = 0 } = {}) {
   const strip = $('#lb-swipe-strip');
   if (!strip) return;
+  clearTimeout(lightboxSwipeResetTimer);
+  const revision = ++lightboxSwipeRevision;
   if (animate && strip.classList.contains('active')) {
     setLightboxSwipePreviewTransform(0, true, direction);
-    window.setTimeout(() => {
-      if (state.lightboxSwipe) return;
+    lightboxSwipeResetTimer = window.setTimeout(() => {
+      if (revision !== lightboxSwipeRevision || state.lightboxSwipe) return;
       releaseLightboxSwipeImages();
       strip.classList.remove('active', 'animating', 'show-divider');
       setLightboxSwipePreviewTransform(0, false, 0);
@@ -4240,7 +4247,10 @@ function resetLightboxSwipeVisual({ animate = false, direction = 0 } = {}) {
     media.style.removeProperty('--lightbox-swipe-x');
     media.style.removeProperty('--lightbox-swipe-opacity');
     if (animate) {
-      window.setTimeout(() => media.classList.remove('lightbox-swipe-active', 'lightbox-swipe-animating'), lightboxSwipeAnimationMs + 40);
+      const revision = lightboxSwipeRevision;
+      window.setTimeout(() => {
+        if (revision === lightboxSwipeRevision) media.classList.remove('lightbox-swipe-active', 'lightbox-swipe-animating');
+      }, lightboxSwipeAnimationMs + 40);
     } else {
       media.classList.remove('lightbox-swipe-active', 'lightbox-swipe-animating');
     }
@@ -4399,11 +4409,11 @@ async function endLightboxSwipe(e, animationMs = lightboxSwipeAnimationMs) {
   const token = state.lightboxPlaybackToken;
   const library = activeLibraryIdentity(state.serverSettings);
   await new Promise(resolve => setTimeout(resolve, animationMs));
-  if (!lightboxIsInteractive() || token !== state.lightboxPlaybackToken
+  if (swipe.revision !== lightboxSwipeRevision || !lightboxIsInteractive() || token !== state.lightboxPlaybackToken
       || photo !== state.lightboxPhotos[state.lightboxIndex]
       || library !== activeLibraryIdentity(state.serverSettings)) return true;
-  await lbNav(dir);
-  resetLightboxSwipeVisual();
+  const navigated = await lbNav(dir, { swipeRevision: swipe.revision, swipePreviewURL: $(dir > 0 ? '#lb-swipe-next' : '#lb-swipe-prev')?.getAttribute('src') });
+  if (!navigated && swipe.revision === lightboxSwipeRevision) resetLightboxSwipeVisual();
   return true;
 }
 // WheelEvent has no device identity: pixel-based wheel gestures are handled as
@@ -4449,11 +4459,14 @@ function finishLightboxTrackpad(gesture) {
     gesture.timer = setTimeout(async () => {
       if (lightboxTrackpad !== gesture) return;
       lightboxTrackpad = null;
+      if (swipe.revision !== lightboxSwipeRevision) return;
       state.lightboxSwipe = null;
       if (canSwitch && lightboxIsInteractive() && token === state.lightboxPlaybackToken
           && photo === state.lightboxPhotos[state.lightboxIndex]
-          && library === activeLibraryIdentity(state.serverSettings)) await lbNav(direction);
-      if (!state.lightboxSwipe) resetLightboxSwipeVisual();
+          && library === activeLibraryIdentity(state.serverSettings)) {
+        const navigated = await lbNav(direction, { swipeRevision: swipe.revision, swipePreviewURL: $(direction > 0 ? '#lb-swipe-next' : '#lb-swipe-prev')?.getAttribute('src') });
+        if (!navigated && swipe.revision === lightboxSwipeRevision) resetLightboxSwipeVisual();
+      } else if (!state.lightboxSwipe) resetLightboxSwipeVisual();
     }, 180);
     return;
   }
@@ -6989,12 +7002,57 @@ function loadManagedLightboxImage(photo, image, isCurrent, ready, failed) {
   runtime.current?.release();
   const spec = mediaResourceSpec(photo, 'full');
   const handle = runtime.loader.acquire(spec.key, spec.url, 0);
+  let incoming = null;
+  const release = handle.release;
+  handle.release = () => {
+    if (incoming && !incoming.isConnected) {
+      incoming.onload = incoming.onerror = null;
+      incoming.removeAttribute('src');
+    }
+    release();
+  };
   runtime.current = handle;
-  handle.promise.then(result => {
-    if (mediaLoadRuntime !== runtime || runtime.current !== handle || !isCurrent()
-        || runtime.library !== activeLibraryIdentity(state.serverSettings) || document.hidden) return;
-    image.dataset.previewStage = 'full'; image.src = result.url; ready();
-  }).catch(error => { if (error.name !== 'AbortError' && isCurrent()) failed(); });
+  const current = () => mediaLoadRuntime === runtime && runtime.current === handle && isCurrent()
+    && runtime.library === activeLibraryIdentity(state.serverSettings) && !document.hidden;
+  handle.promise.then(async result => {
+    if (!current()) return;
+    // Decode the element we will actually display. Changing the visible img's
+    // src first can discard its thumbnail before WebKit presents the new bitmap.
+    incoming = image.cloneNode(false);
+    incoming.removeAttribute('id');
+    incoming.removeAttribute('src');
+    incoming.decoding = 'async';
+    try {
+      if (typeof incoming.decode === 'function') {
+        incoming.src = result.url;
+        await incoming.decode();
+      } else {
+        await new Promise((resolve, reject) => {
+          incoming.onload = resolve;
+          incoming.onerror = reject;
+          incoming.src = result.url;
+        });
+      }
+      if (!current()) return;
+      // Zoom and swipe state may have changed while decoding. Transfer their
+      // current presentation rather than the state captured by cloneNode.
+      incoming.id = image.id;
+      incoming.className = image.className;
+      incoming.style.cssText = image.style.cssText;
+      incoming.dataset.previewStage = 'full';
+      incoming.onload = image.onload;
+      incoming.onerror = image.onerror;
+      image.onload = image.onerror = null;
+      image.replaceWith(incoming);
+      image.removeAttribute('src');
+      ready(incoming);
+    } finally {
+      if (!incoming.isConnected) {
+        incoming.onload = incoming.onerror = null;
+        incoming.removeAttribute('src');
+      }
+    }
+  }).catch(error => { if (error?.name !== 'AbortError' && current()) failed(); });
 }
 
 
@@ -7957,7 +8015,7 @@ function buildAlbumBackPreview(destination) {
   EchoPageEffects.preparePreviewTree(stage);
   document.body.append(stage);
   try {
-    const fades = el('div', 'page-edge-fades'); stage.append(fades);
+    const fades = EchoPageEffects.createEdgeFadeLayer(document); stage.append(fades);
     const controls = pageEffectControls(stage);
     const canvas = fades.getBoundingClientRect(), upper = [], lower = [];
     for (const control of controls) {
@@ -15482,9 +15540,11 @@ function albumDisplayTitle(album) {
 }
 
 function isRootFolderAlbum(album) {
+  const name = String(album && album.name || '').trim();
   return isFolderAlbum(album)
     && !normalizeAlbumPath(album && (album.source_rel_path || ''))
-    && String(album && album.name || '').trim() === copyText('app.interface.s_18755acbbb');
+    // SQLite stores the root name independently of the current UI language.
+    && (name === '根目录' || name === copyText('app.interface.s_18755acbbb'));
 }
 
 function albumRelativeAddress(album) {
@@ -15556,6 +15616,9 @@ function buildAlbumChildrenIndex() {
   for (const album of state.albums || []) {
     const folderAlbum = isFolderAlbum(album);
     if (folderAlbum && isRootFolderAlbum(album)) {
+      // This is a media entry, not a real empty folder. Keep the record reusable
+      // for later imports, but do not expose it when no active media remain.
+      if (!(Number(album.photo_count) > 0)) continue;
       if (rootSeen) continue;
       rootSeen = true;
     }
@@ -15690,7 +15753,7 @@ function openAdjacentAlbum(offset) {
 }
 
 function albumDetailPillContent(album) {
-  return `<button class="album-detail-back-btn" id="album-detail-back-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}">${icons.topbarBackAlbums}</button>
+  return `<button class="album-detail-back-btn" id="album-detail-back-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}">${icons.back}</button>
   <span class="album-detail-title" title="${escapeHTML(albumRelativeAddress(album) || albumDisplayTitle(album))}">${escapeHTML(albumDisplayTitle(album))}</span>`;
 }
 
@@ -17637,11 +17700,10 @@ async function ensureLightboxIndexAvailable(index) {
   return index < state.lightboxPhotos.length && prepareLightboxPhotoData(state.lightboxPhotos, index);
 }
 
-async function lbNav(dir) {
+async function lbNav(dir, options = {}) {
   const n = state.lightboxIndex + dir;
-  if (n < 0) return;
-  if (!(await ensureLightboxIndexAvailable(n))) return;
-  await lbGoTo(n);
+  if (n < 0) return false;
+  return lbGoTo(n, options);
 }
 function playNextVideoFromLightbox() {
   if (!state.videoAutoplayNext) return false;
@@ -17658,7 +17720,8 @@ async function lbGoTo(index, options = {}) {
   const request = ++lightboxDataRequest;
   const library = activeLibraryIdentity(state.serverSettings);
   if (!(await ensureLightboxIndexAvailable(index)) || request !== lightboxDataRequest
-      || library !== activeLibraryIdentity(state.serverSettings)) return;
+      || library !== activeLibraryIdentity(state.serverSettings)
+      || (options.swipeRevision != null && options.swipeRevision !== lightboxSwipeRevision)) return false;
   clearLightboxUnderzoomState();
   clearLightboxDismissGesture();
   if (state.lightboxPinchZoomActive) {
@@ -17692,9 +17755,10 @@ async function lbGoTo(index, options = {}) {
   }
   if (state.slideshowMode === 'random' && !options.fromSlideshow) resetRandomQueue();
   if (options.fromSlideshow) ensureSlideshowHasMoreSoon({ pages: 1 });
-  lbRender();
+  lbRender(options);
+  return true;
 }
-function lbRender() {
+function lbRender(options = {}) {
   if (mediaLoadRuntime) clearTimeout(mediaLoadRuntime.timer);
   const previousMediaHandle = mediaLoadRuntime?.current;
   const previousPreviewHandle = mediaLoadRuntime?.preview;
@@ -17706,10 +17770,14 @@ function lbRender() {
   if (!p) return;
   state.videoSurfaceSwipe = null;
   state.lightboxSwipe = null;
-  resetLightboxSwipeVisual();
+  // Keep the landed preview on screen until the destination image has loaded
+  // into its actual DOM element. Removing it here exposes an empty frame.
+  const swipeHandoff = options.swipeRevision != null && options.swipeRevision === lightboxSwipeRevision
+    && !isVideoMedia(p) && $('#lb-swipe-strip')?.classList.contains('active');
+  if (!swipeHandoff) resetLightboxSwipeVisual();
   if ($('#lightbox')?.classList.contains('open')) rememberPhoto(p);
   resetLightboxFocusPoint();
-  const img = $('#lb-img');
+  let img = $('#lb-img');
   const video = $('#lb-video');
   setLightboxMediaLoading(true);
   if (isVideoMedia(p)) {
@@ -17839,14 +17907,11 @@ function lbRender() {
       if (state.lightboxPlaybackToken !== renderToken) return;
       setLightboxMediaLoading(false);
       applyLightboxZoom();
+      if (swipeHandoff && options.swipeRevision === lightboxSwipeRevision && !state.lightboxSwipe) resetLightboxSwipeVisual();
     };
     img.onload = () => {
       if (state.lightboxPlaybackToken !== renderToken) return;
       if (img.dataset.previewStage === 'thumb' && !fullLoaded) {
-        finishPreview();
-      } else {
-        fullLoaded = true;
-        img.dataset.previewStage = 'full';
         finishPreview();
       }
     };
@@ -17857,23 +17922,30 @@ function lbRender() {
         return;
       }
       setLightboxMediaLoading(false);
+      if (swipeHandoff && options.swipeRevision === lightboxSwipeRevision && !state.lightboxSwipe) resetLightboxSwipeVisual();
     };
     img.dataset.previewStage = 'thumb';
-    img.removeAttribute('src');
-    loadManagedLightboxImage(p, img,
-      () => state.lightboxPlaybackToken === renderToken && $('#lightbox')?.classList.contains('open'),
-      () => {
-        fullLoaded = true; finishPreview();
-        mediaLoadRuntime?.preview?.release();
-        if (mediaLoadRuntime) mediaLoadRuntime.preview = null;
-      },
-      () => setLightboxMediaLoading(false));
+    // Retain the previous bitmap until a decoded replacement is available.
+    // Acquire the thumbnail before releasing the swipe strip that owns its URL.
     const runtime = mediaLoadingRuntime();
     const preview = mediaResourceSpec(p, 'thumb');
     const handle = runtime.loader.acquire(preview.key, preview.url, 0);
     runtime.preview = handle;
+    if (swipeHandoff && options.swipePreviewURL) img.src = options.swipePreviewURL;
+    loadManagedLightboxImage(p, img,
+      () => state.lightboxPlaybackToken === renderToken && $('#lightbox')?.classList.contains('open'),
+      loadedImage => {
+        img = loadedImage;
+        fullLoaded = true; finishPreview();
+        mediaLoadRuntime?.preview?.release();
+        if (mediaLoadRuntime) mediaLoadRuntime.preview = null;
+      },
+      () => {
+        setLightboxMediaLoading(false);
+        if (swipeHandoff && options.swipeRevision === lightboxSwipeRevision && !state.lightboxSwipe) resetLightboxSwipeVisual();
+      });
     handle.promise.then(result => {
-      if (mediaLoadRuntime !== runtime || runtime.preview !== handle || fullLoaded
+      if (mediaLoadRuntime !== runtime || runtime.preview !== handle || fullLoaded || img.dataset.previewStage === 'full'
           || state.lightboxPlaybackToken !== renderToken || document.hidden
           || runtime.library !== activeLibraryIdentity(state.serverSettings)) return;
       img.dataset.previewStage = 'thumb'; img.src = result.url;

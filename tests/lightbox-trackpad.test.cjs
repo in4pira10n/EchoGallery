@@ -14,7 +14,7 @@ function harness(videoMode = false) {
   let serial = 0, open = true, zoomed = false, modal = false;
   const photo = { id: 1, media_kind: videoMode ? 'video' : 'image' };
   const body = { clientWidth: 600, clientHeight: 600, classList: { contains: () => zoomed } };
-  const media = { duration: 120, classList: { contains: () => false, add() {}, remove() {} }, style: { setProperty() {} } };
+  const media = { duration: 120, getAttribute: () => 'blob:preview', classList: { contains: () => false, add() {}, remove() {} }, style: { setProperty() {} } };
   const context = vm.createContext({
     state: { lightboxPhotos: [photo, { id: 2 }], lightboxIndex: 0, lightboxZoom: 100 },
     document: { querySelector: () => modal ? {} : null },
@@ -29,7 +29,8 @@ function harness(videoMode = false) {
     currentLightboxMediaElement: () => media,
     beginLightboxSwipe(e) {
       calls.push(['begin-photo']);
-      context.state.lightboxSwipe = { pointerId: -1, startX: 0, startY: 0, width: 600, height: 600 };
+      context.state.lightboxSwipe = { pointerId: -1, startX: 0, startY: 0, width: 600, height: 600,
+        revision: vm.runInContext('++lightboxSwipeRevision', context) };
       return true;
     },
     beginVideoSurfaceSwipe(e) {
@@ -57,7 +58,7 @@ function harness(videoMode = false) {
     setTimeout: callback => { timers.set(++serial, callback); return serial; },
     clearTimeout: id => timers.delete(id),
   });
-  vm.runInContext('let lightboxTrackpad = null;', context);
+  vm.runInContext('let lightboxTrackpad = null; let lightboxSwipeRevision = 0;', context);
   load(context, 'resetLightboxTrackpad', 'lightboxTrackpadTarget', 'finishLightboxTrackpad',
     'handleLightboxTrackpadWheel', 'handleLightboxTrackpadGesture', 'lightboxUnderzoomProgressForZoom',
     'updateLightboxSwipe', 'updateVideoSurfaceSwipe');
@@ -144,6 +145,32 @@ test('photo navigation is decided from the final displacement after input ends',
   h.flush();
   await new Promise(setImmediate);
   assert.deepEqual(h.calls.filter(c => c[0] === 'navigate'), [['navigate', 1]]);
+});
+
+test('an old touch completion cannot navigate or clear a newer swipe', async () => {
+  const h = harness();
+  load(h.context, 'endLightboxSwipe');
+  h.context.handleLightboxTrackpadWheel(h.event(180, 0));
+  const pending = h.context.endLightboxSwipe({ pointerId: -1, clientX: -180, clientY: 0,
+    type: 'pointerup', preventDefault() {}, stopPropagation() {} });
+  vm.runInContext('lightboxSwipeRevision++', h.context);
+  const nextSwipe = { pointerId: 2 };
+  h.context.state.lightboxSwipe = nextSwipe;
+  h.flush(); await pending;
+  assert.equal(h.calls.filter(c => c[0] === 'navigate').length, 0);
+  assert.equal(h.context.state.lightboxSwipe, nextSwipe);
+});
+
+test('a trackpad settle callback cannot clear a newer touch gesture', async () => {
+  const h = harness();
+  h.context.handleLightboxTrackpadWheel(h.event(180, 0));
+  h.flush();
+  vm.runInContext('lightboxSwipeRevision++', h.context);
+  const nextSwipe = { pointerId: 2 };
+  h.context.state.lightboxSwipe = nextSwipe;
+  h.flush(); await new Promise(setImmediate);
+  assert.equal(h.calls.filter(c => c[0] === 'navigate').length, 0);
+  assert.equal(h.context.state.lightboxSwipe, nextSwipe);
 });
 
 test('video horizontal gestures seek, upward movement never changes audio volume', () => {

@@ -678,8 +678,8 @@
         }
       },
       "display": {
-        "progressiveLinearLayer": "Progressive Linear Layer",
-        "progressiveLinearLayerCopy": "Fade page edges behind floating controls.",
+        "progressiveLinearLayer": "Progressive Background Blur",
+        "progressiveLinearLayerCopy": "Fade and progressively blur page edges behind floating controls.",
         "gradientLightColor": "Light mode gradient color",
         "gradientDarkColor": "Dark mode gradient color",
         "gradientColorCopy": "Applies to the top and bottom gradients.",

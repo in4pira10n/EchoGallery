@@ -173,6 +173,9 @@
 
 html {
   font-size: 15px;
+  /* Keep authored type sizes when mobile browsers rotate to landscape. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   overscroll-behavior-y: none;
 }
 
@@ -10651,6 +10654,7 @@ html.echo-frame-open { overflow: hidden; }
 .page-edge-fades::before, .page-edge-fades::after {
   content: '';
   position: absolute;
+  z-index: 1;
   left: 0;
   right: 0;
   pointer-events: none;
@@ -10664,6 +10668,32 @@ html.echo-frame-open { overflow: hidden; }
   bottom: 0;
   height: var(--page-fade-bottom, 50px);
   background: linear-gradient(to top, var(--page-fade-color) 0%, color-mix(in srgb, var(--page-fade-color) 0%, transparent) 100%);
+}
+/* Blend overlapping blur bands toward each edge, below the existing color curve. */
+.page-edge-fades > span[data-edge] { display: none; }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and ((mask-image: linear-gradient(black, transparent)) or (-webkit-mask-image: linear-gradient(black, transparent))) {
+  .page-edge-fades > span[data-edge] {
+    display: block;
+    position: absolute;
+    z-index: 0;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(var(--page-blur-radius));
+    backdrop-filter: blur(var(--page-blur-radius));
+    -webkit-mask-image: linear-gradient(var(--page-blur-direction), var(--page-blur-stops));
+    mask-image: linear-gradient(var(--page-blur-direction), var(--page-blur-stops));
+  }
+  .page-edge-fades > span[data-edge="top"] { top: 0; height: var(--page-fade-top, 50px); --page-blur-direction: to bottom; }
+  .page-edge-fades > span[data-edge="bottom"] { bottom: 0; height: var(--page-fade-bottom, 50px); --page-blur-direction: to top; }
+  .page-edge-fades > span[data-step="0"] { --page-blur-radius: .5px; --page-blur-stops: transparent 40%, black 60%, black 80%, transparent 100%; }
+  .page-edge-fades > span[data-step="1"] { --page-blur-radius: 1px; --page-blur-stops: transparent 20%, black 40%, black 60%, transparent 80%; }
+  .page-edge-fades > span[data-step="2"] { --page-blur-radius: 2px; --page-blur-stops: transparent 0%, black 20%, black 40%, transparent 60%; }
+  .page-edge-fades > span[data-step="3"] { --page-blur-radius: 4px; --page-blur-stops: black 0%, black 20%, transparent 40%; }
+  .page-edge-fades > span[data-step="4"] { --page-blur-radius: 8px; --page-blur-stops: black 0%, transparent 20%; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .page-edge-fades > span[data-edge] { display: none; }
 }
 /* Two bounded viewport snapshots keep fixed safe-area/keyboard positioning intact.
    The real page stays in place; there is no body lock or scroll compensation. */

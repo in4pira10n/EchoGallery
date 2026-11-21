@@ -96,6 +96,26 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
   assert.ok(await evaluate('fadeMeasurements<=1'),'unchanged page fades do not continuously measure or schedule frames');
   const fade=await evaluate(`(()=>{pageEdgeFades.measure();const layer=pageEdgeFades.element;return {top:parseFloat(layer.style.getPropertyValue('--page-fade-top')),bottom:parseFloat(layer.style.getPropertyValue('--page-fade-bottom')),logo:document.querySelector('#nav-logo-btn').getBoundingClientRect().bottom,nav:innerHeight-document.querySelector('#main-nav').getBoundingClientRect().top,z:Number(getComputedStyle(layer).zIndex),buttonZ:Number(getComputedStyle(document.querySelector('#nav-logo-btn')).zIndex),color:getComputedStyle(layer).getPropertyValue('--page-fade-color').trim()}})()`);
   assert.ok(fade.top>=fade.logo+50);assert.ok(fade.bottom>=fade.nav+50);assert.ok(fade.z<fade.buttonZ);assert.equal(fade.color,'#f7f4ef');
+  const blurBands = await evaluate(`([...pageEdgeFades.element.children].map(node=>{
+    const style=getComputedStyle(node),edge=node.dataset.edge;
+    return {edge,display:style.display,radius:style.backdropFilter||style.webkitBackdropFilter,
+      mask:style.maskImage||style.webkitMaskImage,height:parseFloat(style.height),pointer:style.pointerEvents};
+  }))`);
+  assert.equal(blurBands.length,10);
+  for(const [i,band] of blurBands.entries()) {
+    assert.equal(band.display,'block');assert.equal(band.pointer,'none');
+    assert.equal(band.radius,`blur(${[.5,1,2,4,8][i%5]}px)`);
+    assert.match(band.mask,/linear-gradient/);
+    assert.equal(band.height,fade[band.edge]);
+  }
+  for(const feature of ['prefers-reduced-transparency','forced-colors']) {
+    await send('Emulation.setEmulatedMedia',{features:[{name:feature,value:feature==='forced-colors'?'active':'reduce'}]});
+    assert.equal(await evaluate('[...pageEdgeFades.element.children].every(n=>getComputedStyle(n).display==="none")'),true);
+    if(feature==='prefers-reduced-transparency') {
+      assert.notEqual(await evaluate('getComputedStyle(pageEdgeFades.element,"::before").backgroundImage'),'none');
+    }
+  }
+  await send('Emulation.setEmulatedMedia',{features:[]});
   await evaluate("document.documentElement.dataset.theme='dark';pageEdgeFades.measure()");
   assert.equal(await evaluate("getComputedStyle(pageEdgeFades.element).getPropertyValue('--page-fade-color').trim()"),'#1a1a1a');
   await evaluate('state.serverSettings.progressive_linear_layer_enabled=false;applyDisplaySettings()');
@@ -129,6 +149,7 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
   const preview=await evaluate('({cards:document.querySelectorAll(".page-swipe-preview .album-card").length,nav:!!document.querySelector(".page-swipe-preview .nav"),logo:!!document.querySelector(".page-swipe-preview .nav-logo-floating"),fades:!!document.querySelector(".page-swipe-preview .page-edge-fades"),pill:!!document.querySelector(".page-swipe-preview .album-detail-pill"),ids:[...document.querySelectorAll(".page-swipe-preview [id]")].filter(node=>!node.closest("svg")).length})');
   if (process.env.EG_EFFECTS_SCREENSHOT) { const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(process.env.EG_EFFECTS_SCREENSHOT,Buffer.from(shot.data,'base64')); }
   assert.ok(preview.cards>0&&preview.cards<24);assert.equal(preview.nav,true);assert.equal(preview.logo,true);assert.equal(preview.fades,true);assert.equal(preview.pill,true);assert.equal(preview.ids,0);
+  assert.equal(await evaluate('document.querySelectorAll(".page-swipe-preview .page-edge-fades > span[data-edge]").length'),10);
   assert.equal(await evaluate('previewSVGReferencesValid()'),true,'cached preview retains independent SVG clips');
   await sleep(130);await evaluate('pointer("pointerup",120)');await settle();
   assert.equal(await evaluate('state.currentAlbumID'),201);assert.equal(await evaluate('document.querySelectorAll(".page-swipe-preview,.page-swipe-foreground").length'),0);
@@ -145,6 +166,7 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
   await evaluate('openAlbumDetail(state.albums.find(a=>a.id===500));albumBackPreviews.clear();pointer("pointerdown",30);pointer("pointermove",150)');
   assert.equal(await evaluate('state.currentAlbumID'),500);
   assert.ok(await evaluate('document.querySelectorAll(".page-swipe-preview .album-card").length>0'));
+  assert.equal(await evaluate('document.querySelectorAll(".page-swipe-preview .page-edge-fades > span[data-edge]").length'),10);
   assert.equal(await evaluate('previewSVGReferencesValid()'),true,'fallback preview retains independent SVG clips');
   await evaluate('pointer("pointercancel",150)');await settle();
   assert.equal(await evaluate('state.currentAlbumID'),500);
