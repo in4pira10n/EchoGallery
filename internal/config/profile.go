@@ -93,6 +93,7 @@ type profileDefaultsProbe struct {
 		ExperimentalAutoplayVideo     *bool   `json:"experimental_autoplay_video"`
 		VideoAutoplayNext             *bool   `json:"video_autoplay_next"`
 		SubtitlesEnabled              *bool   `json:"subtitles_enabled"`
+		SubtitleBottomOffset          *int    `json:"subtitle_bottom_offset"`
 		SubtitleFontSize              *int    `json:"subtitle_font_size"`
 		SubtitleColor                 *string `json:"subtitle_color"`
 		SubtitleBackgroundOpacity     *int    `json:"subtitle_background_opacity"`
@@ -179,6 +180,7 @@ func NewUserProfileTemplate(cfg *Config) *Profile {
 	profile.Preferences.VideoVolumeMaxPercent = 100
 	profile.Preferences.ProgressiveLinearLayerEnabled = true
 	profile.Preferences.SubtitlesEnabled = true
+	profile.Preferences.SubtitleBottomOffset = normalizeSubtitleBottomOffset(nil)
 	profile.Preferences.SubtitleFontSize = 100
 	profile.Preferences.SubtitleColor = "#ffffff"
 	profile.Preferences.SubtitleBackgroundOpacity = 72
@@ -229,6 +231,7 @@ func LoadProfile(cfg *Config, username string) (*Profile, error) {
 	if probe.Preferences.SubtitlesEnabled == nil {
 		profile.Preferences.SubtitlesEnabled = true
 	}
+	profile.Preferences.SubtitleBottomOffset = normalizeSubtitleBottomOffset(probe.Preferences.SubtitleBottomOffset)
 	if probe.Preferences.SubtitleFontSize == nil {
 		profile.Preferences.SubtitleFontSize = 100
 	}
@@ -451,6 +454,7 @@ func (p *Profile) applyDefaults(fallback *Config) {
 	if p.Preferences.VideoVolumeMaxPercent < p.Preferences.VideoVolumeMinPercent {
 		p.Preferences.VideoVolumeMaxPercent = p.Preferences.VideoVolumeMinPercent
 	}
+	p.Preferences.SubtitleBottomOffset = normalizeSubtitleBottomOffset(&p.Preferences.SubtitleBottomOffset)
 	if p.Preferences.SubtitleFontSize < 50 || p.Preferences.SubtitleFontSize > 200 {
 		p.Preferences.SubtitleFontSize = 100
 	}
@@ -470,6 +474,13 @@ func (p *Profile) applyDefaults(fallback *Config) {
 	}
 	p.BatchScan.normalizeAgainstLibraries(libraryScope)
 	p.BatchThumbnails.normalizeAgainstLibraries(libraryScope)
+}
+
+func normalizeSubtitleBottomOffset(value *int) int {
+	if value == nil {
+		return 12
+	}
+	return max(0, min(50, *value))
 }
 
 func (p *Profile) normalizeLibraries() {

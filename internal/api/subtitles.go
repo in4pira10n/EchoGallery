@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 
 	"echogallery/internal/config"
@@ -98,6 +99,20 @@ func handleServeSubtitleFile(cfg *config.Config, registrar videoRegistrar) gin.H
 		}
 		c.Header("Content-Type", "text/vtt; charset=utf-8")
 		c.Header("Cache-Control", "private, max-age=3600")
+		if offset := c.Query("bottom"); offset != "" {
+			bottom, err := strconv.Atoi(offset)
+			if err != nil || bottom < 0 || bottom > 50 {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			c.Data(http.StatusOK, "text/vtt; charset=utf-8", media.PositionWebVTTCues(data, bottom))
+			return
+		}
 		c.File(path)
 	}
 }

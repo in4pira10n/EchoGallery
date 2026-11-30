@@ -29,7 +29,7 @@ function harness(video = false, reduced = false) {
     'setLightboxDismissGesture', 'clearLightboxDismissGesture', 'clearLightboxUnderzoomState',
     'lightboxUnderzoomVisualProgress', 'setLightboxUnderzoomProgress',
     'beginVideoSurfaceSwipe', 'updateVideoSurfaceSwipe', 'endVideoSurfaceSwipe',
-    'beginLightboxSwipe', 'updateLightboxSwipe', 'endLightboxSwipe']) {
+    'beginLightboxSwipe', 'prepareLightboxSwipe', 'updateLightboxSwipe', 'endLightboxSwipe']) {
     const match = source.match(new RegExp('^(?:async )?function ' + name + '\\([^]*?^}', 'm'));
     assert.ok(match, name); vm.runInContext(match[0], context);
   }

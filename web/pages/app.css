@@ -828,6 +828,7 @@ body.selection-mode .nav {
 }
 
 .floating-grid-scale-btn {
+  touch-action: manipulation;
   position: static;
   right: auto;
   bottom: auto;
@@ -972,7 +973,8 @@ body:has(#album-child-wrap .album-grid) .content {
   left: 32px;
   top: var(--eg-floating-top);
   z-index: 37;
-  max-width: min(420px, calc(100vw - 116px));
+  /* Reserve both 32px edge insets, the 52px avatar, and a 12px gap. */
+  max-width: min(420px, calc(100vw - 32px - 32px - 52px - 12px));
   height: 52px;
   display: inline-flex;
   align-items: center;
@@ -1995,6 +1997,7 @@ body.selection-mode .date-select-all {
 .album-card.list {
   display: grid;
   grid-template-columns: 43.6% minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
   gap: 0;
   width: 100%;
@@ -2212,10 +2215,38 @@ body.selection-mode .date-select-all {
   padding: 16px;
 }
 
+.album-subtitle-space {
+  display: contents;
+}
+
+.album-card.list .album-subtitle-space {
+  display: block;
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 5px 0 4px;
+  container-type: size;
+  overflow: hidden;
+}
+
 .album-card.list .album-subtitle {
-  width: 100%;
+  --album-subtitle-line-height: 18px;
+  /* Convert the available height into a whole line count without typed CSS division. */
+  --album-subtitle-lines: max(1, round(down, calc(tan(atan2(100cqh, var(--album-subtitle-line-height))) + .0001), 1));
+  margin: 0;
+  line-height: var(--album-subtitle-line-height);
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
   -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: var(--album-subtitle-lines, 3);
+  line-clamp: var(--album-subtitle-lines, 3);
+}
+
+@container (height < 18px) {
+  .album-card.list .album-subtitle { visibility: hidden; }
+}
+
+.album-card.list :is(.album-name, .album-count-row, .album-root-label) {
+  flex-shrink: 0;
 }
 
 .album-card.list .album-name {
@@ -2716,6 +2747,26 @@ body.selection-mode .date-select-all {
 .lightbox-body.zoomed .lightbox-media-frame,
 .lightbox-body.zoomed .lightbox-img {
   touch-action: pan-x pan-y;
+}
+
+.lightbox-body.lightbox-viewport-photo .lightbox-media-frame {
+  --lightbox-media-offset-y: 0px;
+}
+
+.lightbox-body.lightbox-long-fit,
+.lightbox-body.lightbox-long-fit .lightbox-media-frame,
+.lightbox-body.lightbox-long-fit .lightbox-img {
+  touch-action: pan-y;
+}
+
+.lightbox-body.lightbox-edge-fit .lightbox-media-frame {
+  width: 100%;
+  height: 100%;
+  overflow: clip;
+}
+
+.lightbox-body.lightbox-edge-fit .lightbox-img {
+  flex: none;
 }
 
 .lightbox-swipe-strip {

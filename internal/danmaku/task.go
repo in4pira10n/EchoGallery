@@ -156,7 +156,8 @@ func (m *Manager) run(id, input, root string, requestedPage int, overwrite bool)
 	metadata := NewMetadata(video, currentTask.MediaID, currentTask.MediaUUID)
 	metadata.MatchedPage = requestedPage
 	metadata.Pages = append([]Page(nil), video.Pages...)
-	if previous, readErr := ReadMetadata(root, video.BVID); readErr == nil {
+	previous, readErr := ReadMetadata(root, video.BVID)
+	if readErr == nil {
 		if metadata.MediaID == 0 {
 			metadata.MediaID = previous.MediaID
 		}
@@ -211,12 +212,18 @@ func (m *Manager) run(id, input, root string, requestedPage int, overwrite bool)
 		m.finish(id, StatusCancelled, nil)
 		return
 	}
+	current, _ := m.Snapshot(id)
+	if overwrite && readErr == nil && current.Failed > 0 && current.Completed+current.Skipped == 0 {
+		// Keep the previous match and its playable page when a refresh fails.
+		m.finish(id, StatusPartial, nil)
+		return
+	}
 	if err := WriteMetadata(root, metadata); err != nil {
 		m.finish(id, StatusFailed, err)
 		return
 	}
 	status := StatusCompleted
-	if current := m.get(id); current != nil && current.task.Failed > 0 {
+	if current.Failed > 0 {
 		status = StatusPartial
 	}
 	m.finish(id, status, nil)

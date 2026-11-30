@@ -19,15 +19,17 @@ const helpers = ['isFolderAlbum','normalizeAlbumPath','folderAlbumPath','albumRe
   'buildAlbumChildrenIndex','clearAlbumChildrenIndex','findAlbumByPath','parentAlbumFor','returnToAlbumParent',
   'makeAlbumCard','openAlbumDetail','albumDetailPillContent','renderAlbumDetail','renderAlbumChildGrid',
   'renderAlbums','renderAlbumGrid','ensureAlbumsLoaded','renderAlbumViewModeControl','renderTopbarLeadingGroup','renderTopbarGlassButton',
-  'sanitizeInlineSVGMarkup','sanitizeSVGNode','applyDisplaySettings','normalizeHexColor'];
+  'sanitizeInlineSVGMarkup','sanitizeSVGNode','registerInlineSVGIcon','applyDisplaySettings','normalizeHexColor'];
 const effects = app.slice(app.indexOf('// Page effects are independent'),app.indexOf('// ── 渲染框架'));
 const fixture = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/style.css"><div id="app"><nav class="nav" id="main-nav"><a class="nav-item active" data-view="albums" data-label="Albums">Albums</a></nav>
 <button class="nav-logo nav-logo-floating" id="nav-logo-btn">EG</button><div class="main"><div class="topbar"><span class="topbar-title" id="topbar-title"></span><div class="topbar-leading" id="topbar-leading"></div><div class="topbar-meta" id="topbar-meta"></div><div id="topbar-actions"></div></div><div class="content" id="content"></div></div></div><button class="floating-search-btn" id="floating-search-btn">S</button><div class="lightbox" id="lightbox"></div>
 <script src="/effects.js"></script><script>
 const $=(s,c=document)=>c.querySelector(s), $$=(s,c=document)=>[...c.querySelectorAll(s)], el=(tag,cls,html='')=>{const n=document.createElement(tag);n.className=cls;n.innerHTML=html;return n};
-const icon=sanitizeInlineSVGMarkup(${JSON.stringify(fs.readFileSync(path.join(__dirname,'../web/static/svg/album-bold.svg'),'utf8'))});
-const icons=new Proxy({}, {get:()=>icon});
+let inlineSVGInstance=0;
+const fallbackIcons={};
+const icons=new Proxy(fallbackIcons, {get:(target,key)=>Reflect.get(target,key) ?? target.fixtureIcon});
+registerInlineSVGIcon('fixtureIcon',${JSON.stringify(fs.readFileSync(path.join(__dirname,'../web/static/svg/album-bold.svg'),'utf8'))});
 const copyText=k=>k, escapeHTML=v=>String(v??''), normalizeAlbumKindFilter=v=>v, albumDisplayTitle=a=>a.name;
 const videoPosterPlaceholder='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="teal"/></svg>';
 const mediaThumbURLFromUUID=()=>videoPosterPlaceholder;
@@ -36,7 +38,7 @@ for(let i=1;i<=120;i++)state.albums.push({id:i,name:'Folder '+i,source_kind:'fol
 for(let i=1;i<=24;i++)state.albums.push({id:200+i,name:'Child '+i,source_kind:'folder',source_rel_path:'Folder 1/Child '+i,photo_count:2});
 state.albums.push({id:500,name:'🐱 русский العربية',source_kind:'folder',source_rel_path:'Folder 1/Child 1/🐱 русский العربية',photo_count:1});
 const activeLibraryIdentity=s=>s.library,isTouchLikeDevice=()=>matchMedia('(pointer:coarse)').matches,isPhoneTouchLayout=()=>isTouchLikeDevice()&&!document.documentElement.classList.contains('is-ipad-device');
-const canWriteMedia=()=>false,isRootUser=()=>false,isLibraryBuildBlocking=()=>false,smartAlbumDescribeRules=()=>'',navIconMarkup=()=>icon;
+const canWriteMedia=()=>false,isRootUser=()=>false,isLibraryBuildBlocking=()=>false,smartAlbumDescribeRules=()=>'',navIconMarkup=()=>icons.fixtureIcon;
 const noop=()=>{}, showAlbumContextMenu=noop,addLongPress=noop,setHashView=noop,syncNavActiveView=noop,syncAlbumToolbarLayout=noop,bindAlbumKindFilterControl=noop,bindMediaKindFilterControl=noop,bindSelectionBarHandlers=noop,openCreateAlbumModal=noop,openSmartAlbumModal=noop,renderAlbumDetailBottomActionControls=()=>'',renderSelectionBarMarkup=()=>'',renderAlbumKindFilterControl=()=>'',updateLoadMoreUI=noop,observeLoadMore=noop,maybeLoadMoreImmediately=noop,requestVisibleThumbnailWarmup=noop,focusPendingAlbumPhoto=async()=>{},renderAlbumGroups=noop,loadMoreAlbumBefore=noop,albumUsesManualBeforeLoading=()=>false;
 const disconnectLoadMoreObserver=noop;
 let backCalls=0;
@@ -47,8 +49,8 @@ ${effects}
 renderAlbums();initPageEffects();
 window.errors=[];window.addEventListener('error',e=>window.errors.push(e.message));
 function pointer(type,x,y=350,id=1){document.querySelector('#content').dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:id,clientX:x,clientY:y}));}
-function previewSVGReferencesValid(){
-  const layer=document.querySelector('.page-swipe-preview');
+function previewSVGReferencesValid(selector='.page-swipe-preview'){
+  const layer=document.querySelector(selector);
   const ids=[...layer.querySelectorAll('[id]')].map(node=>node.id);
   if(!ids.length||new Set(ids).size!==ids.length)return false;
   return [...layer.querySelectorAll('svg')].every(svg=>{
@@ -162,6 +164,24 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
   assert.equal(await evaluate('document.querySelectorAll(".page-swipe-preview,.page-swipe-foreground").length'),0);
   await evaluate('pointer("pointerdown",30);pointer("pointermove",250);pointer("pointerup",250)');await settle();
   assert.equal(await evaluate('state.view'),'albums');assert.equal(await evaluate('Math.round(scrollY)'),500);
+  assert.equal(await evaluate('previewSVGReferencesValid("#app")'),true,'live icons own their clips after swipe handoff');
+  const subtitles=await evaluate(`(() => {
+    const album={id:991,name:'List album',source_kind:'folder',source_rel_path:'Long album subtitle '.repeat(60)};
+    state.albumViewMode='list';
+    const card=makeAlbumCard(album);
+    $('#content').append(card);
+    const subtitle=$('.album-subtitle',card), space=subtitle.parentElement;
+    const limits=[220,126].map(height=>{
+      card.style.height=height+'px';
+      const style=getComputedStyle(subtitle);
+      return {clamp:Number(style.webkitLineClamp), capacity:Math.floor(space.clientHeight / 18), ellipsis:style.textOverflow};
+    });
+    card.remove(); state.albumViewMode='grid';
+    return limits;
+  })()`);
+  assert.ok(subtitles[0].clamp>3 && subtitles[1].clamp<subtitles[0].clamp);
+  for(const {clamp,capacity,ellipsis} of subtitles){assert.equal(clamp,capacity);assert.equal(ellipsis,'ellipsis')}
+
   // Direct-link destination is synthesized without navigating during drag.
   await evaluate('openAlbumDetail(state.albums.find(a=>a.id===500));albumBackPreviews.clear();pointer("pointerdown",30);pointer("pointermove",150)');
   assert.equal(await evaluate('state.currentAlbumID'),500);

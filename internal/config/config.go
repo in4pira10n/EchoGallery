@@ -83,6 +83,7 @@ type Preferences struct {
 	LowResourceMode               bool                  `json:"low_resource_mode"`
 	PlayerKeymap                  string                `json:"player_keymap"`
 	SubtitlesEnabled              bool                  `json:"subtitles_enabled"`
+	SubtitleBottomOffset          int                   `json:"subtitle_bottom_offset"`
 	SubtitleFontSize              int                   `json:"subtitle_font_size"`
 	SubtitleColor                 string                `json:"subtitle_color"`
 	SubtitleBackgroundOpacity     int                   `json:"subtitle_background_opacity"`
@@ -115,6 +116,7 @@ type configDefaultsProbe struct {
 		LowResourceMode               *bool   `json:"low_resource_mode"`
 		PlayerKeymap                  *string `json:"player_keymap"`
 		SubtitlesEnabled              *bool   `json:"subtitles_enabled"`
+		SubtitleBottomOffset          *int    `json:"subtitle_bottom_offset"`
 		SubtitleFontSize              *int    `json:"subtitle_font_size"`
 		SubtitleColor                 *string `json:"subtitle_color"`
 		SubtitleBackgroundOpacity     *int    `json:"subtitle_background_opacity"`
@@ -897,6 +899,7 @@ func (c *Config) applyMissingDefaults(probe configDefaultsProbe) {
 	if probe.Preferences.SubtitlesEnabled == nil {
 		c.Preferences.SubtitlesEnabled = true
 	}
+	c.Preferences.SubtitleBottomOffset = normalizeSubtitleBottomOffset(probe.Preferences.SubtitleBottomOffset)
 	if probe.Preferences.SubtitleFontSize == nil {
 		c.Preferences.SubtitleFontSize = 100
 	}

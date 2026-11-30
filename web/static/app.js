@@ -1208,7 +1208,7 @@ const svgIconFiles = {
   settingsPanelHeadDanmaku: 'settings-panel-head-danmaku.svg',
   settingsPanelHeadSubtitle: 'settings-panel-head-subtitle.svg',
   danmaku: 'danmaku.svg',
-  danmakuDismatch: 'danmaku-dismatch.svg',
+  danmakuRefresh: 'danmaku-refresh.svg',
   rootDebug: 'root-debug.svg',
   rootDebugActive: 'root-debug-active.svg',
   timeline: 'timeline.svg',
@@ -1432,6 +1432,29 @@ function syncRoleAwareNavigation() {
     });
   }
 }
+let inlineSVGInstance = 0;
+function registerInlineSVGIcon(key, markup) {
+  const template = sanitizeInlineSVGMarkup(markup);
+  const ids = new Set(Array.from(template.matchAll(/\sid="([^"]+)"/g), match => match[1]));
+  if (!ids.size) {
+    icons[key] = template;
+    return;
+  }
+  // Each rendered icon owns its clip and paint definitions. WebKit can keep
+  // resolving a duplicate ID to the copy removed during a view transition.
+  Object.defineProperty(icons, key, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      const prefix = `eg-inline-svg-${++inlineSVGInstance}-`;
+      return template
+        .replace(/(\s(?:id|href|xlink:href)="|url\(\s*['"]?)(#?)([^"'\s)]+)(?=["'\s)])/g,
+          (reference, start, hash, id) => ids.has(id) && (hash || start.trimStart() === 'id="')
+            ? `${start}${hash}${prefix}${id}` : reference);
+    },
+  });
+}
+
 async function loadInlineSVGIcons() {
   await Promise.all(Object.entries(svgIconFiles).map(async ([key, file]) => {
     try {
@@ -1439,7 +1462,7 @@ async function loadInlineSVGIcons() {
       if (!response.ok) return;
       const text = await response.text();
       if (text && text.includes('<svg')) {
-        icons[key] = sanitizeInlineSVGMarkup(text);
+        registerInlineSVGIcon(key, text);
       }
     } catch (_) {
       // 保留现有回退，避免图标文件暂时不可用时阻塞界面。
@@ -2563,32 +2586,48 @@ function loadVideoSoundtrackSource(video, url, playback, signal) {
     video.load();
   });
 }
+function normalizeSubtitleBottomOffset(value) {
+  const offset = Number(value ?? 12);
+  return Number.isFinite(offset) ? Math.min(50, Math.max(0, Math.round(offset))) : 12;
+}
+let lightboxSubtitleRequest = 0;
 async function loadLightboxSubtitles(video, photo) {
-  const requestToken = String(Number(state.lightboxIndex) || 0) + ':' + String(photo?.id || '');
-  if (video.dataset.subtitleLoading === requestToken) return;
+  const enabled = state.subtitlesEnabled && photo?.id && isVideoMedia(photo);
+  const offset = normalizeSubtitleBottomOffset(state.subtitleBottomOffset);
+  const playbackToken = state.lightboxPlaybackToken;
+  const requestKey = `${playbackToken}:${photo?.id || 0}:${offset}`;
+  if (enabled && (video.dataset.subtitleLoading === requestKey
+      || video.querySelector('track[data-echogallery-subtitle]')?.dataset.echogallerySubtitle === requestKey)) return;
+  const requestToken = String(++lightboxSubtitleRequest);
   video.dataset.subtitleRequest = requestToken;
-  video.dataset.subtitleLoading = requestToken;
+  delete video.dataset.subtitleLoading;
   video.querySelectorAll('track[data-echogallery-subtitle]').forEach(track => track.remove());
-  if (!state.subtitlesEnabled || !photo?.id || !isVideoMedia(photo)) return;
+  if (!enabled) return;
+  video.dataset.subtitleLoading = requestKey;
+  const current = () => video.dataset.subtitleRequest === requestToken
+    && state.lightboxPlaybackToken === playbackToken && state.lightboxPhotos[state.lightboxIndex] === photo;
   try {
     const tracks = await loadVideoSubtitleTracks(photo);
     const selected = tracks.find(track => track.default) || tracks[0];
-    if (!selected || state.lightboxPhotos[state.lightboxIndex] !== photo || video.dataset.subtitleRequest !== requestToken) return;
+    if (!selected || !current()) return;
     const entry = await api.post(`/api/media/${photo.id}/subtitles`, { index: selected.index });
-    if (state.lightboxPhotos[state.lightboxIndex] !== photo || video.dataset.subtitleRequest !== requestToken) return;
+    if (!current()) return;
     const track = document.createElement('track');
     track.kind = 'subtitles'; track.label = selected.label || selected.language || copyText('app.lightbox.subtitleNumber', { number: selected.index + 1 });
-    track.srclang = selected.language || 'und'; track.src = withPageSessionURL(entry.url); track.default = true; track.dataset.echogallerySubtitle = '1';
-    video.appendChild(track);
+    const url = new URL(entry.url, location.href);
+    url.searchParams.set('bottom', String(offset));
+    track.srclang = selected.language || 'und'; track.src = withPageSessionURL(url.href); track.default = true; track.dataset.echogallerySubtitle = requestKey;
     const showTrack = () => {
-      try { if (track.track) track.track.mode = 'showing'; } catch (_) {}
+      try { if (current() && track.track) track.track.mode = 'showing'; } catch (_) {}
     };
     track.addEventListener('load', showTrack, { once: true });
+    track.addEventListener('error', () => track.remove(), { once: true });
+    video.appendChild(track);
     window.setTimeout(showTrack, 250);
   } catch (error) {
-    if (error?.error_key !== 'app.lightbox.subtitleNone') showToast(copyText('app.lightbox.subtitleFailed'));
+    if (current() && error?.error_key !== 'app.lightbox.subtitleNone') showToast(copyText('app.lightbox.subtitleFailed'));
   } finally {
-    if (video.dataset.subtitleLoading === requestToken) delete video.dataset.subtitleLoading;
+    if (video.dataset.subtitleRequest === requestToken) delete video.dataset.subtitleLoading;
   }
 }
 async function switchLightboxAudioTrack(photo) {
@@ -3070,8 +3109,10 @@ function handleVideoBookmarkShortcut(e) {
   return true;
 }
 
+const DEFAULT_GRID_SIZE = 180;
+
 function initGridScale() {
-  state.gridSize = 180;
+  state.gridSize = DEFAULT_GRID_SIZE;
   document.documentElement.style.setProperty('--grid-size', state.gridSize + 'px');
   applyFixedTouchGridLayout();
   updateGridScaleProgress();
@@ -3082,7 +3123,7 @@ function setGridScale(size) {
     updateGridScaleButtonTitle();
     return;
   }
-  state.gridSize = Math.min(260, Math.max(72, Number(size) || 180));
+  state.gridSize = Math.min(260, Math.max(72, Number(size) || DEFAULT_GRID_SIZE));
   document.documentElement.style.setProperty('--grid-size', state.gridSize + 'px');
   updateGridScaleProgress();
   updateGridScaleButtonTitle();
@@ -3091,7 +3132,7 @@ function setGridScale(size) {
 function updateGridScaleProgress() {
   const min = 72;
   const max = 260;
-  const value = Math.min(max, Math.max(min, Number(state.gridSize) || 180));
+  const value = Math.min(max, Math.max(min, Number(state.gridSize) || DEFAULT_GRID_SIZE));
   const progress = ((value - min) / (max - min)) * 100;
   document.documentElement.style.setProperty('--grid-scale-progress', `${progress}%`);
   updateRangeProgress($('#floating-grid-scale-input'));
@@ -3269,7 +3310,7 @@ function queueGridScaleViewportRecenter(photoID) {
 function cycleGridScale(direction = 1) {
   if (isFixedTouchGridLayout()) return;
   const presets = [72, 88, 104, 120, 136, 152, 168, 180, 196, 212, 228, 244, 260];
-  const current = Math.min(260, Math.max(72, Number(state.gridSize) || 180));
+  const current = Math.min(260, Math.max(72, Number(state.gridSize) || DEFAULT_GRID_SIZE));
   let index = presets.findIndex(value => value >= current);
   if (index < 0) index = presets.length - 1;
   if (presets[index] !== current && direction < 0) index -= 1;
@@ -3671,6 +3712,7 @@ function initLightboxZoom() {
 }
 function resetLightboxZoomToDefault() {
   state.lightboxPinchZoomActive = false;
+  state.lightboxDoubleTapZoomActive = false;
   state.lightboxZoom = 100;
   state.lightboxZoomMode = 'fit';
 }
@@ -4014,6 +4056,7 @@ function lightboxEffectiveZoomState() {
 }
 function setLightboxZoom(value, options = {}) {
   state.lightboxPinchZoomActive = !!options.fromPinch;
+  state.lightboxDoubleTapZoomActive = false;
   if (!options.fromPinch) resetLightboxFocusPoint();
   const minZoom = options.fromPinch ? 0 : 50;
   state.lightboxZoom = Math.round(Math.min(500, Math.max(minZoom, Number(value) || 0)));
@@ -4148,8 +4191,21 @@ function setLightboxSwipePreviewImage(selector, photo, options = {}) {
   image.onload = image.onerror = null;
   image.removeAttribute('src');
   image.classList.toggle('is-empty', !photo);
+  image.style.objectFit = '';
+  image.style.objectPosition = '';
   if (!photo) return;
   const currentImage = options.current && !isVideoMedia(photo) ? $('#lb-img') : null;
+  const body = image.closest('.lightbox-body');
+  const width = Number(photo.width);
+  const height = Number(photo.height);
+  if (body && width > 0 && height > 0 && !isVideoMedia(photo)) {
+    const fit = lightboxImageFit(width, height, body.clientWidth, body.clientHeight, isTouchLikeDevice());
+    if (fit.edge || fit.long) image.style.objectFit = 'cover';
+    if (fit.long) {
+      const overflow = Math.max(1, height * fit.scale - body.clientHeight);
+      image.style.objectPosition = `center ${currentImage ? clampLightboxValue(body.scrollTop / overflow, 0, 1) * 100 : 0}%`;
+    }
+  }
   // Own the displayed resource as well: a copied blob URL can otherwise be
   // revoked when navigation releases the main image under memory pressure.
   const spec = mediaResourceSpec(photo, currentImage?.dataset.previewStage === 'full' ? 'full' : 'thumb');
@@ -4204,6 +4260,13 @@ function setupLightboxSwipePreview(swipe) {
   clearTimeout(lightboxSwipeResetTimer);
   swipe.revision = ++lightboxSwipeRevision;
   strip.style.removeProperty('--lightbox-swipe-duration');
+  if (swipe.longImage) {
+    strip.style.top = `${$('.lightbox-body').scrollTop}px`;
+    strip.style.bottom = 'auto';
+    strip.style.height = `${swipe.height}px`;
+  } else {
+    strip.style.top = strip.style.bottom = strip.style.height = '';
+  }
   strip.dataset.swipeWidth = String(Math.max(1, Number(swipe.width) || window.innerWidth || 1));
   setLightboxSwipePreviewImage('#lb-swipe-prev', state.lightboxPhotos[state.lightboxIndex - 1]);
   setLightboxSwipePreviewImage('#lb-swipe-current', state.lightboxPhotos[state.lightboxIndex], { current: true });
@@ -4269,7 +4332,9 @@ function beginLightboxSwipe(e) {
   if (!photo || isVideoMedia(photo)) return false;
   const body = $('.lightbox-body');
   const media = currentLightboxMediaElement();
-  if (!body || !media || media.classList.contains('hidden') || body.classList.contains('zoomed')) return false;
+  if (!body || !media || media.classList.contains('hidden')) return false;
+  const longImage = body.classList.contains('lightbox-long-fit');
+  if (body.classList.contains('zoomed') && !longImage) return false;
   if (!e.target.closest('.lightbox-media-frame, #lb-img')) return false;
   state.lightboxSwipe = {
     pointerId: e.pointerId,
@@ -4282,18 +4347,22 @@ function beginLightboxSwipe(e) {
     width: Math.max(1, body.clientWidth || window.innerWidth || 1),
     height: Math.max(1, body.clientHeight || window.innerHeight || 1),
     dismissProgress: 0,
+    longImage,
   };
-  setupLightboxSwipePreview(state.lightboxSwipe);
+  if (!longImage) prepareLightboxSwipe(state.lightboxSwipe);
+  if (body.setPointerCapture) {
+    try { body.setPointerCapture(e.pointerId); } catch (_) {}
+  }
+  if (!longImage) beginLightboxTouchDismiss(e, state.lightboxSwipe);
+  return true;
+}
+function prepareLightboxSwipe(swipe) {
+  setupLightboxSwipePreview(swipe);
   if (state.lightboxIndex + 1 >= state.lightboxPhotos.length && lightboxCanLoadMoreForward()) {
     void ensureLightboxIndexAvailable(state.lightboxIndex + 1)
       .then(ok => { if (ok) refreshLightboxSwipePreviewNeighbor(state.lightboxIndex + 1); })
       .catch(() => {});
   }
-  beginLightboxTouchDismiss(e, state.lightboxSwipe);
-  if (body.setPointerCapture) {
-    try { body.setPointerCapture(e.pointerId); } catch (_) {}
-  }
-  return true;
 }
 function updateLightboxSwipe(e) {
   const swipe = state.lightboxSwipe;
@@ -4303,13 +4372,14 @@ function updateLightboxSwipe(e) {
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
   if (!swipe.dragging) {
-    if (dy > 0 && absY > 10 && absY > absX * 1.06) {
+    if (!swipe.longImage && dy > 0 && absY > 10 && absY > absX * 1.06) {
       swipe.dragging = true;
       swipe.mode = 'dismiss';
     } else {
       if (absX < 8 || absX < absY * 1.04) return false;
       swipe.dragging = true;
       swipe.mode = 'horizontal';
+      if (swipe.longImage) prepareLightboxSwipe(swipe);
     }
   }
   const media = currentLightboxMediaElement();
@@ -4616,7 +4686,51 @@ function syncLightboxTemporaryZoom(active) {
   state.lightboxBoostActive = next;
   applyLightboxZoom();
 }
-function applyLightboxZoom() {
+function lightboxImageFit(width, height, viewportWidth, viewportHeight, touch) {
+  const widthScale = viewportWidth / width;
+  const heightScale = viewportHeight / height;
+  const contain = Math.min(widthScale, heightScale);
+  const cover = Math.max(widthScale, heightScale);
+  const long = height >= 2.5 * width && height * widthScale > 1.2 * viewportHeight;
+  // Phone screenshots from nearby screen sizes may need a tiny center crop.
+  const edge = touch && cover / contain <= 1.03;
+  return { scale: long ? widthScale : edge ? cover : contain, long, edge };
+}
+function cancelLightboxImageZoomAnimation() {
+  state.lightboxImageZoomAnimation?.cancel();
+  state.lightboxImageZoomAnimation = null;
+}
+function toggleLightboxImageZoom(clientX, clientY) {
+  const image = $('#lb-img');
+  const lightbox = $('#lightbox');
+  if (!lightbox?.classList.contains('open') || !image || image.classList.contains('hidden')
+      || !image.naturalWidth || state.lightboxBoostActive || state.pinchGesture || state.slideshowPlaying
+      || state.lightboxSwipe?.dragging || lightbox.classList.contains('lightbox-underzoom-exiting')) return false;
+  const before = image.getBoundingClientRect();
+  updateLightboxFocusPointFromPointer(clientX, clientY);
+  if (state.lightboxZoom > 100) {
+    resetLightboxZoomToDefault();
+  } else {
+    state.lightboxZoom = 200;
+    state.lightboxZoomMode = 'scale';
+    state.lightboxDoubleTapZoomActive = true;
+  }
+  applyLightboxZoom({ focusScroll: true });
+  const after = image.getBoundingClientRect();
+  if (before.width > 0 && before.height > 0 && after.width > 0 && after.height > 0
+      && image.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const from = `translate3d(${before.left - after.left}px,${before.top - after.top}px,0) scale(${before.width / after.width},${before.height / after.height})`;
+    const animation = image.animate([
+      { transform: from, transformOrigin: 'top left' },
+      { transform: 'none', transformOrigin: 'top left' },
+    ], { duration: 220, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+    state.lightboxImageZoomAnimation = animation;
+    const clear = () => { if (state.lightboxImageZoomAnimation === animation) state.lightboxImageZoomAnimation = null; };
+    animation.finished.then(clear, clear);
+  }
+  return true;
+}
+function applyLightboxZoom({ resetScroll = false, focusScroll = false } = {}) {
   if ($('#lightbox')?.classList.contains('open')) syncLightboxViewportGeometry();
   const img = $('#lb-img');
   const video = $('#lb-video');
@@ -4629,15 +4743,28 @@ function applyLightboxZoom() {
   const focusPoint = state.lightboxFocusPoint || { mediaX: 0.5, mediaY: 0.5, viewportX: 0.5, viewportY: 0.5 };
   const effective = lightboxEffectiveZoomState();
   let zoomed = effective.zoom > 100;
+  let longFit = false;
+  let alignPhotoToViewport = false;
+  let edgeFit = false;
   if (body && width > 0 && height > 0) {
     const { width: viewportWidth, height: viewportHeight } = lightboxViewportSize(body);
-    const shouldUpscaleVideoToFit = isVideoMedia(currentPhoto) && effective.mode !== 'fit';
-    const fitScale = effective.mode === 'fit' || shouldUpscaleVideoToFit
+    const videoMedia = isVideoMedia(currentPhoto);
+    const imageFit = videoMedia ? null : lightboxImageFit(width, height, viewportWidth, viewportHeight, isTouchLikeDevice());
+    const useFullFit = effective.mode === 'fit' || state.lightboxDoubleTapZoomActive || imageFit?.long || imageFit?.edge;
+    const fitScale = videoMedia
       ? Math.min(viewportWidth / width, viewportHeight / height)
-      : Math.min(viewportWidth / width, viewportHeight / height, 1);
+      : useFullFit ? imageFit.scale : Math.min(1, imageFit.scale);
     const displayScale = fitScale * (effective.zoom / 100);
-    const targetWidth = Math.max(1, Math.ceil(width * displayScale));
-    const targetHeight = Math.max(1, Math.ceil(height * displayScale));
+    const targetWidth = Math.max(1, Math.round(width * displayScale));
+    const targetHeight = Math.max(1, Math.round(height * displayScale));
+    longFit = !!imageFit?.long && effective.zoom === 100;
+    edgeFit = !!imageFit?.edge && effective.zoom === 100;
+    alignPhotoToViewport = !!(imageFit?.long || imageFit?.edge);
+    const wasLongFit = body.classList.contains('lightbox-long-fit');
+    const sameImageSize = img?.style.width === `${targetWidth}px` && img.style.height === `${targetHeight}px`;
+    if (focusScroll || resetScroll || !sameImageSize) cancelLightboxImageZoomAnimation();
+    body.classList.toggle('lightbox-edge-fit', edgeFit);
+    body.classList.toggle('lightbox-viewport-photo', alignPhotoToViewport);
     if (img) {
       img.style.transform = '';
       img.style.maxWidth = 'none';
@@ -4652,9 +4779,11 @@ function applyLightboxZoom() {
       video.style.width = `${targetWidth}px`;
       video.style.height = `${targetHeight}px`;
     }
-    zoomed = targetWidth > viewportWidth || targetHeight > viewportHeight;
+    zoomed = !edgeFit && (targetWidth > viewportWidth || targetHeight > viewportHeight);
     const media = currentLightboxMediaElement();
-    if (media) {
+    if (longFit && !focusScroll) {
+      if (resetScroll || !wasLongFit) body.scrollTop = 0;
+    } else if (media && !edgeFit && (videoMedia || !state.lightboxImageZoomAnimation)) {
       const bodyRect = body.getBoundingClientRect();
       const mediaRect = media.getBoundingClientRect();
       const metrics = lightboxViewportMetrics(body);
@@ -4681,12 +4810,52 @@ function applyLightboxZoom() {
       video.style.maxHeight = '100%';
     }
   }
-  if (body) body.classList.toggle('zoomed', zoomed);
+  if (body) {
+    body.classList.toggle('zoomed', zoomed);
+    body.classList.toggle('lightbox-long-fit', longFit);
+    body.classList.toggle('lightbox-edge-fit', edgeFit);
+    body.classList.toggle('lightbox-viewport-photo', alignPhotoToViewport);
+  }
   if (fitBtn) fitBtn.classList.toggle('active', effective.mode === 'fit' && !state.lightboxBoostActive);
   if (label) label.textContent = `${effective.mode === 'fit' && !state.lightboxBoostActive ? 100 : effective.zoom}%`;
   if (input) {
     input.value = String(state.lightboxZoom);
     updateRangeProgress(input);
+  }
+}
+let lightboxImagePress = null;
+let lightboxImageTap = null;
+let lightboxImageTapClickUntil = 0;
+function beginLightboxImageTap(event) {
+  if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+  if (!event.isPrimary || !event.target.closest('#lightbox.open #lb-img')) {
+    lightboxImagePress = lightboxImageTap = null;
+    return;
+  }
+  lightboxImagePress = {
+    id: event.pointerId, x: event.clientX, y: event.clientY, time: Date.now(),
+    media: state.lightboxPlaybackToken, idle: $('#lightbox').classList.contains('ui-idle'),
+  };
+}
+function finishLightboxImageTap(event) {
+  const press = lightboxImagePress;
+  if (press?.id !== event.pointerId) return;
+  lightboxImagePress = null;
+  const now = Date.now();
+  if (event.type !== 'pointerup' || state.lightboxSwipe?.dragging || state.pinchGesture
+      || press.media !== state.lightboxPlaybackToken || now - press.time > 300
+      || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) {
+    lightboxImageTap = null;
+    return;
+  }
+  const first = lightboxImageTap;
+  lightboxImageTap = { ...press, time: now };
+  if (first?.media !== press.media || now - first.time > 300 || Math.hypot(press.x - first.x, press.y - first.y) > 36) return;
+  lightboxImageTap = null;
+  if (toggleLightboxImageZoom(event.clientX, event.clientY)) {
+    if (lightboxUIIdleSeconds() > 0) refreshLightboxUiActivity();
+    else $('#lightbox').classList.toggle('ui-idle', first.idle);
+    lightboxImageTapClickUntil = now + 300;
   }
 }
 function initExperimentalSettings() {
@@ -5770,7 +5939,7 @@ function applyServerSettings(data = {}) {
   state.serverSettings.jwt_secret_masked = data.jwt_secret_masked || copyText('app.interface.s_55a04b58cd');
   state.serverSettings.users = Array.isArray(data.users) ? data.users : [];
   setThemeValue(currentThemePreference());
-  state.gridSize = Math.min(260, Math.max(72, Number(data.grid_size) || 180));
+  state.gridSize = Math.min(260, Math.max(72, Number(data.grid_size) || DEFAULT_GRID_SIZE));
   state.gridGap = Math.min(24, Math.max(0, Number(data.grid_gap) || 2));
   state.thumbRadius = Math.min(24, Math.max(0, Number(data.thumb_radius) || 2));
   state.slideshowMode = data.slideshow_mode === 'sequential' ? 'sequential' : 'random';
@@ -5791,6 +5960,7 @@ function applyServerSettings(data = {}) {
   state.experimentalRestoreLastView = !!data.experimental_restore_last_view;
   state.continueLastVideoPosition = false;
   state.subtitlesEnabled = data.subtitles_enabled !== false;
+  state.subtitleBottomOffset = normalizeSubtitleBottomOffset(data.subtitle_bottom_offset);
   state.serverSettings.progressive_linear_layer_enabled = data.progressive_linear_layer_enabled !== false;
   state.serverSettings.progressive_linear_layer_color = normalizeHexColor(data.progressive_linear_layer_color);
   state.serverSettings.progressive_linear_layer_dark_color = normalizeHexColor(data.progressive_linear_layer_dark_color);
@@ -5862,6 +6032,7 @@ function buildSettingsPayload() {
     experimental_restore_last_view: !!state.experimentalRestoreLastView,
     continue_last_video_position: !!state.continueLastVideoPosition,
     subtitles_enabled: !!state.subtitlesEnabled,
+    subtitle_bottom_offset: state.subtitleBottomOffset,
     low_resource_mode: !!state.serverSettings.low_resource_mode,
     player_keymap: state.playerKeymapSource || '',
   };
@@ -6172,7 +6343,7 @@ function renderGridScaleButton() {
   return `<div class="floating-grid-scale-control" id="grid-scale-control">
     <button class="floating-search-btn floating-grid-scale-btn" id="grid-scale-btn" type="button" aria-label="${escapeHTML(label)}" title="${escapeHTML(label)}">${icons.gridScaleButton || icons.search}</button>
     <label class="floating-grid-scale-slider" for="floating-grid-scale-input" aria-label="${escapeHTML(copyText('app.interface.runtime.gridScaleAria'))}">
-      <input id="floating-grid-scale-input" type="range" min="72" max="260" step="8" value="${state.gridSize}">
+      <input id="floating-grid-scale-input" type="range" min="72" max="260" step="4" value="${state.gridSize}">
     </label>
   </div>`;
 }
@@ -6244,7 +6415,7 @@ async function revealAlbumInFinder(albumId) {
 const state = {
   view: 'timeline',
   theme: 'light',
-  gridSize: 180,
+  gridSize: DEFAULT_GRID_SIZE,
   photos: [],
   randomAlbumPhotos: [],
   randomAlbumLoading: false,
@@ -6380,7 +6551,7 @@ const state = {
     jwt_secret_masked: '',
     users: [],
     theme: 'light',
-    grid_size: 180,
+    grid_size: DEFAULT_GRID_SIZE,
     grid_gap: 2,
     thumb_radius: 2,
     sidebar_auto_hide: false,
@@ -6395,6 +6566,7 @@ const state = {
     experimental_restore_last_view: false,
     continue_last_video_position: true,
     subtitles_enabled: true,
+    subtitle_bottom_offset: 12,
     subtitle_font_size: 100,
     subtitle_color: '#ffffff',
     subtitle_background_opacity: 72,
@@ -6420,6 +6592,7 @@ const state = {
   experimentalRestoreLastView: false,
   continueLastVideoPosition: true,
   subtitlesEnabled: true,
+  subtitleBottomOffset: 12,
   favoritePhotos: [],
   favoriteCursor: '',
   favoriteHasMore: true,
@@ -7034,6 +7207,11 @@ function loadManagedLightboxImage(photo, image, isCurrent, ready, failed) {
         });
       }
       if (!current()) return;
+      const zoom = state.lightboxImageZoomAnimation;
+      if (zoom?.effect?.target === image) {
+        await zoom.finished.catch(() => {});
+        if (!current()) return;
+      }
       // Zoom and swipe state may have changed while decoding. Transfer their
       // current presentation rather than the state captured by cloneNode.
       incoming.id = image.id;
@@ -11707,6 +11885,10 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
     ${renderSettingsPanelHeader(settingsText('playback.subtitlesTitle'), settingsText('playback.subtitlesCopy'), 'settingsPanelHeadSubtitle')}
     <div class="settings-group">
       ${renderSettingsToggle('settings-subtitles-enabled', settingsText('playback.subtitlesEnabled'), state.subtitlesEnabled)}
+      <div class="settings-control">
+        <label for="settings-subtitle-bottom-offset"><span>${escapeHTML(settingsText('playback.subtitleBottomOffset'))}</span><span id="settings-subtitle-bottom-offset-value">${state.subtitleBottomOffset}%</span></label>
+        <input class="input" id="settings-subtitle-bottom-offset" type="range" min="0" max="50" step="1" value="${state.subtitleBottomOffset}">
+      </div>
       <div class="settings-static"><span>${escapeHTML(settingsText('playback.subtitlesSystemStyleCopy'))}</span></div>
     </div>
   </section>
@@ -12074,6 +12256,17 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
   $('#settings-continue-last-video-position').addEventListener('change', e => { state.continueLastVideoPosition = !!e.target.checked; setSettingsDirty(); });
   $('#settings-prefetch-neighbors').addEventListener('change', e => { setExperimentalSetting('prefetchNeighbors', e.target.checked); setSettingsDirty(); });
   $('#settings-subtitles-enabled')?.addEventListener('change', e => { state.subtitlesEnabled = !!e.target.checked; setSettingsDirty(); if ($('#lb-video')) loadLightboxSubtitles($('#lb-video'), state.lightboxPhotos[state.lightboxIndex]); });
+  $('#settings-subtitle-bottom-offset')?.addEventListener('input', e => {
+    state.subtitleBottomOffset = normalizeSubtitleBottomOffset(e.target.value);
+    $('#settings-subtitle-bottom-offset-value').textContent = `${state.subtitleBottomOffset}%`;
+    setSettingsDirty();
+  });
+  $('#settings-subtitle-bottom-offset')?.addEventListener('change', () => {
+    const video = $('#lb-video');
+    if (video && $('#lightbox')?.classList.contains('open')) {
+      void loadLightboxSubtitles(video, state.lightboxPhotos[state.lightboxIndex]);
+    }
+  });
   $('#settings-refresh-video-thumbs-btn')?.addEventListener('click', () => {
     openVideoThumbnailRefreshWorkflow();
   });
@@ -12851,7 +13044,7 @@ function reportMemorySyncFailure(scope) {
 }
 
 function rememberPhoto(photo) {
-  if (!photo || !photo.id || !photo.uuid) return;
+  if (state.view === 'trash' || !photo?.id || !photo.uuid || photo.deleted_at) return;
   const id = Number(photo.id);
   if (!Number.isFinite(id) || id <= 0) return;
   if (state.lightboxLastRememberedPhotoID === id) return;
@@ -13735,7 +13928,7 @@ function photoContextMenuItems(photo, thumbEl, listRef, containingAlbums = [], o
     { role: 'download', icon: icons.contextDownload, label: singleMediaSaveLabel(), action: () => confirmDownloadAction(copyText('app.interface.d_66274d1532', { v0: (singleMediaSaveLabel()) }), () => saveOrDownloadMedia(photo)) },
     options.lightbox && isVideoMedia(photo) ? { role: 'switch-audio-track', icon: icons.contextSwitchSoundtrack, label: copyText('app.lightbox.switchAudioTrack'), action: () => switchLightboxAudioTrack(photo) } : null,
     isVideoMedia(photo) && !hasDanmakuMatch(photo) ? { role: 'danmaku', icon: icons.danmaku || icons.contextSearch || icons.search, label: copyText('app.danmaku.find'), action: () => openDanmakuModal(photo) } : null,
-    isVideoMedia(photo) && canWriteMedia() && hasDanmakuMatch(photo) ? { role: 'danmaku-unmatch', icon: icons.danmakuDismatch || icons.danmaku, label: copyText('app.danmaku.removeMatch'), action: () => removeDanmakuMatch(photo) } : null,
+    isVideoMedia(photo) && canWriteMedia() && hasDanmakuMatch(photo) ? { role: 'danmaku-refresh', icon: icons.danmakuRefresh || icons.refresh || icons.danmaku, label: copyText('app.danmaku.refresh'), action: () => refreshMatchedDanmaku(photo) } : null,
     canWriteMedia() ? { role: 'rename', icon: icons.libraryCardEdit, label: copyText('app.interface.s_1cd80fd7a8'), action: () => openRenameMediaModal(photo) } : null,
   ];
   if (requiresBrowserPlaybackConversion(photo)) {
@@ -13941,19 +14134,39 @@ async function ensureDanmakuMatches(force = false) {
   return cache.pending;
 }
 
-async function removeDanmakuMatch(photo) {
+const matchedDanmakuRefreshes = new Set();
+async function refreshMatchedDanmaku(photo) {
   const key = activeLibraryIdentity(state.serverSettings);
+  const current = () => activeLibraryIdentity(state.serverSettings) === key;
+  const record = danmakuMetadataForPhoto(photo);
+  const pages = (record?.pages || []).filter(page => page.status === 'completed');
+  const matchedPage = Number(record?.matched_page);
+  const page = matchedPage > 0 ? pages.find(page => Number(page.page) === matchedPage) : (pages.length === 1 ? pages[0] : null);
+  if (!record?.bvid || !page) {
+    showToast(copyText('app.danmaku.refreshUnavailable'));
+    return;
+  }
+  const refreshKey = JSON.stringify([key, record.bvid]);
+  if (matchedDanmakuRefreshes.has(refreshKey)) return;
+  matchedDanmakuRefreshes.add(refreshKey);
+  showToast(copyText('app.danmaku.refreshing'));
   try {
-    await api.del(`/api/media/${photo.id}/danmaku-match`);
-    if (activeLibraryIdentity(state.serverSettings) !== key) return;
-    if (Number(state.lightboxPhotos[state.lightboxIndex]?.id) === Number(photo.id)) window.EchoGalleryDanmaku?.stop();
-    danmakuMatchCache.uuids.delete(photo.uuid);
-    danmakuMatchCache.mediaIDs.delete(Number(photo.id));
-    syncDanmakuThumbBadges();
-    showToast(copyText('app.danmaku.matchRemoved'));
-    await ensureDanmakuMatches(true);
-  } catch (error) {
-    if (activeLibraryIdentity(state.serverSettings) === key) showToast(error.error || copyText('app.danmaku.errors.removeFailed'));
+    const completed = await refreshDanmakuPage(record, page, current);
+    if (!current()) return;
+    if (!completed) {
+      showToast(copyText('app.danmaku.refreshFailed'));
+      return;
+    }
+    const video = $('#lb-video');
+    if ($('#lightbox')?.classList.contains('open') && video && state.lightboxPhotos[state.lightboxIndex]?.id === photo.id) {
+      void window.EchoGalleryDanmaku?.start(video, photo.id, fetchWithPageSession);
+    }
+    showToast(copyText('app.danmaku.refreshComplete'));
+    await ensureDanmakuMatches(true).catch(() => {});
+  } catch (_) {
+    if (current()) showToast(copyText('app.danmaku.refreshFailed'));
+  } finally {
+    matchedDanmakuRefreshes.delete(refreshKey);
   }
 }
 
@@ -14186,7 +14399,7 @@ function renderDanmakuManagerRecord(record, session) {
       ${downloadedAt ? `<time class="danmaku-manage-date" datetime="${escapeHTML(record.downloaded_at)}">${escapeHTML(downloadedAt)}</time>` : ''}
     </div>
     <div class="danmaku-manage-actions">
-      <button class="btn-icon danmaku-manage-action" type="button" data-danmaku-manager-refresh="${escapeHTML(bvid)}" title="${escapeHTML(copyText('app.danmaku.refresh'))}" aria-label="${escapeHTML(copyText('app.danmaku.refresh'))}"${disabled || !pages.some(item => item.status === 'completed') ? ' disabled' : ''}>${refreshing ? '<span class="danmaku-manage-spinner" aria-hidden="true"></span>' : (icons.refresh || icons.contextSearch || icons.search)}</button>
+      <button class="btn-icon danmaku-manage-action" type="button" data-danmaku-manager-refresh="${escapeHTML(bvid)}" title="${escapeHTML(copyText('app.danmaku.refresh'))}" aria-label="${escapeHTML(copyText('app.danmaku.refresh'))}"${disabled || !pages.some(item => item.status === 'completed') ? ' disabled' : ''}>${refreshing ? '<span class="danmaku-manage-spinner" aria-hidden="true"></span>' : (icons.danmakuRefresh || icons.refresh || icons.contextSearch || icons.search)}</button>
       <button class="btn-icon danmaku-manage-action danmaku-manage-delete" type="button" data-danmaku-manager-delete="${escapeHTML(bvid)}" title="${escapeHTML(copyText('app.danmaku.delete'))}" aria-label="${escapeHTML(copyText('app.danmaku.delete'))}"${disabled ? ' disabled' : ''}>${icons.contextDelete || icons.trash || icons.close}</button>
     </div>
   </article>`;
@@ -14254,6 +14467,20 @@ async function loadDanmakuManagerRecords(session) {
   }
 }
 
+async function refreshDanmakuPage(record, page, current) {
+  let task = await api.post('/api/danmaku/fetch', {
+    url: record.source_url || record.bvid,
+    page: page.page,
+    overwrite: true,
+  });
+  while (['queued', 'resolving', 'downloading'].includes(task.status)) {
+    await new Promise(resolve => window.setTimeout(resolve, 750));
+    if (!current()) return false;
+    task = await api.get(`/api/danmaku/tasks/${encodeURIComponent(task.task_id)}`);
+  }
+  return task.status === 'completed';
+}
+
 async function refreshDanmakuManagerRecord(bvid, session) {
   if (!isCurrentDanmakuManager(session) || session.saving || session.refreshing.has(bvid)) return;
   const record = session.records.find(item => String(item.bvid || '').trim() === bvid);
@@ -14273,17 +14500,7 @@ async function refreshDanmakuManagerRecord(bvid, session) {
     for (const page of pages) {
       if (!isCurrentDanmakuManager(session)) return;
       try {
-        let task = await api.post('/api/danmaku/fetch', {
-          url: record.source_url || record.bvid,
-          page: page.page,
-          overwrite: true,
-        });
-        while (['queued', 'resolving', 'downloading'].includes(task.status)) {
-          await new Promise(resolve => window.setTimeout(resolve, 750));
-          if (!isCurrentDanmakuManager(session)) return;
-          task = await api.get(`/api/danmaku/tasks/${encodeURIComponent(task.task_id)}`);
-        }
-        if (task.status !== 'completed') failed++;
+        if (!await refreshDanmakuPage(record, page, () => isCurrentDanmakuManager(session))) failed++;
       } catch (_) {
         failed++;
       }
@@ -15676,7 +15893,7 @@ function makeAlbumCard(album, options = {}) {
 	<div class="album-cover">${coverHtml}</div>
 	<div class="album-info">
 	  <div class="album-name" title="${escapeHTML(title)}">${escapeHTML(title)}</div>
-    <div class="album-subtitle">${escapeHTML(description)}</div>
+    <div class="album-subtitle-space"><div class="album-subtitle">${escapeHTML(description)}</div></div>
     <div class="album-count-row">${icons.albumCardCount || icons.photo}<span>${escapeHTML(copyText('app.interface.runtime.albumItemCount', { count: itemCount }))}</span></div>
     ${rootAlbum ? `<span class="album-root-label">${copyText('app.echoFrame.libraryRoot')}</span>` : ''}
   </div>`;
@@ -16839,6 +17056,12 @@ function handleLightboxVideoAppVisible() {
   });
 }
 function bindGlobal() {
+  $('#grid-scale-btn')?.addEventListener('dblclick', e => {
+    e.preventDefault();
+    if (isFixedTouchGridLayout() || state.gridSize === DEFAULT_GRID_SIZE) return;
+    setGridScale(DEFAULT_GRID_SIZE);
+    persistGridScaleSoon();
+  });
   $('#rename-media-cancel')?.addEventListener('click', closeRenameMediaModal);
   $('#rename-media-save')?.addEventListener('click', () => void submitRenameMedia());
   $('#rename-media-name')?.addEventListener('keydown', e => {
@@ -17018,6 +17241,11 @@ function bindGlobal() {
       return;
     }
     if (e.target?.closest?.('.echo-frame')) return;
+    if (Date.now() < lightboxImageTapClickUntil && e.target.closest('#lightbox .lightbox-body')
+        && !isLightboxSwipeExcludedTarget(e.target)) {
+      lightboxImageTapClickUntil = 0;
+      return;
+    }
     if (e.target.closest('#lb-close')) exitLightboxToContext();
     if (e.target.closest('#lb-prev')) void lbNav(-1);
     if (e.target.closest('#lb-next')) void lbNav(1);
@@ -17115,6 +17343,7 @@ function bindGlobal() {
       return;
     }
     if (!$('#lightbox').classList.contains('open')) return;
+    beginLightboxImageTap(e);
     if (e.target?.closest?.('#lb-info')) markLightboxInfoInteraction(1400);
     state.lightboxLastPointerType = e.pointerType || '';
     const progressTrack = e.target.closest('.lightbox-video-progress-track');
@@ -17138,6 +17367,7 @@ function bindGlobal() {
   }, true);
   document.addEventListener('pointerup', e => {
     if (e.target?.closest?.('.echo-frame')) return;
+    finishLightboxImageTap(e);
     if (state.activeRangePointer && state.activeRangePointer.id === e.pointerId) {
       const input = state.activeRangePointer.input;
       setRangeValueFromPointer(input, e.clientX, { commit: true });
@@ -17159,6 +17389,7 @@ function bindGlobal() {
   }, true);
   document.addEventListener('pointercancel', e => {
     if (e.target?.closest?.('.echo-frame')) return;
+    finishLightboxImageTap(e);
     if (state.activeRangePointer && state.activeRangePointer.id === e.pointerId) {
       const input = state.activeRangePointer.input;
       if (input && input.releasePointerCapture) {
@@ -17249,6 +17480,11 @@ function bindGlobal() {
     const photo = state.lightboxPhotos[state.lightboxIndex];
     if (!photo) return;
     showPhotoContextMenu(e.clientX, e.clientY, photo, findPhotoThumb(photo.id, { mount: false }), state.lightboxPhotos, { lightbox: true, mobile: isTouchLikeDevice() });
+  });
+  document.addEventListener('dblclick', e => {
+    if (state.lightboxLastPointerType === 'touch' || state.lightboxLastPointerType === 'pen'
+        || !e.target.closest('#lightbox.open #lb-img')) return;
+    if (toggleLightboxImageZoom(e.clientX, e.clientY)) e.preventDefault();
   });
   document.addEventListener('change', e => {
     if (e.target.matches('[data-video-bookmark-name]')) {
@@ -17460,6 +17696,9 @@ function closeLightbox() {
   lightboxDataRequest++;
   state.lightboxReturnRequestID = (Number(state.lightboxReturnRequestID) || 0) + 1;
   resetLightboxTrackpad();
+  cancelLightboxImageZoomAnimation();
+  lightboxImagePress = lightboxImageTap = null;
+  lightboxImageTapClickUntil = 0;
   state.lightboxSuppressLoading = false;
   cancelVideoSoundtrackRequest($('#lb-video'));
   window.EchoGalleryDanmaku?.stop();
@@ -17724,7 +17963,7 @@ async function lbGoTo(index, options = {}) {
       || (options.swipeRevision != null && options.swipeRevision !== lightboxSwipeRevision)) return false;
   clearLightboxUnderzoomState();
   clearLightboxDismissGesture();
-  if (state.lightboxPinchZoomActive) {
+  if (state.lightboxPinchZoomActive || state.lightboxDoubleTapZoomActive) {
     resetLightboxZoomToDefault();
   }
   state.lightboxPlaybackToken += 1;
@@ -17759,6 +17998,9 @@ async function lbGoTo(index, options = {}) {
   return true;
 }
 function lbRender(options = {}) {
+  cancelLightboxImageZoomAnimation();
+  lightboxImagePress = lightboxImageTap = null;
+  lightboxImageTapClickUntil = 0;
   if (mediaLoadRuntime) clearTimeout(mediaLoadRuntime.timer);
   const previousMediaHandle = mediaLoadRuntime?.current;
   const previousPreviewHandle = mediaLoadRuntime?.preview;
@@ -17958,7 +18200,16 @@ function lbRender(options = {}) {
   updateVideoBookmarkProgress(video, p);
   $('#lb-prev').classList.toggle('hidden', state.lightboxIndex === 0);
   $('#lb-next').classList.toggle('hidden', state.lightboxIndex === state.lightboxPhotos.length - 1 && !lightboxCanLoadMoreForward());
-  applyLightboxZoom();
+  applyLightboxZoom({ resetScroll: true });
+  if (swipeHandoff) {
+    const body = $('.lightbox-body');
+    const strip = $('#lb-swipe-strip');
+    if (body && strip) {
+      strip.style.top = `${body.scrollTop}px`;
+      strip.style.bottom = 'auto';
+      strip.style.height = `${body.clientHeight}px`;
+    }
+  }
   updateLightboxHeaderLayout();
   updateSlideshowControls();
   if (state.slideshowPlaying) scheduleSlideshowStep();

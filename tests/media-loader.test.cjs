@@ -252,7 +252,7 @@ function lightboxHarness() {
   const video = { classList: { add() {} }, pause() {}, removeAttribute() {}, load() {} };
   h.lightbox.open = true;
   h.context.$ = selector => ({ '#lb-img': image, '#lb-video': video, '#lightbox': h.lightbox }[selector]
-    || { classList: { toggle() {}, contains: () => true } });
+    || { style: {}, classList: { toggle() {}, contains: () => true } });
   Object.assign(h.context.state, { lightboxPhotos: photos, lightboxIndex: 1, lightboxPlaybackToken: 0 });
   for (const name of ['cancelVideoSoundtrackRequest', 'resetLightboxSwipeVisual', 'rememberPhoto',
     'resetLightboxFocusPoint', 'setLightboxMediaLoading', 'syncTouchPlaybackButton', 'clearLightboxMediaSession',
@@ -264,7 +264,8 @@ function lightboxHarness() {
   h.context.window.EchoGalleryLightbox = { displayFilename: value => value };
   const render = source.match(/^function lbRender\([^]*?^}/m);
   vm.runInContext(render[0], h.context);
-  vm.runInContext('let lightboxSwipeRevision = 1;', h.context);
+  vm.runInContext('let lightboxSwipeRevision = 1, lightboxImagePress, lightboxImageTap, lightboxImageTapClickUntil;', h.context);
+  vm.runInContext(source.match(/^function cancelLightboxImageZoomAnimation\([^]*?^}/m)[0], h.context);
   return { ...h, photos, get image() { return image; }, stagedImages, setDecode(fn) { decodeImage = fn; } };
 }
 

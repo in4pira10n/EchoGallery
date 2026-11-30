@@ -60,6 +60,25 @@ test('fresh memories read server only; viewing deduplicates and survives a new c
   second.requests[0].resolve({ photos: [{ id: 1, uuid: 'viewed' }] }); await reload;
   assert.equal(second.context.state.memoryPhotos[0].uuid, 'viewed');
 });
+test('viewing trash skips history writes and a restored item can be remembered', async () => {
+  const h = harness();
+  const photo = { id: 1, uuid: 'viewed' };
+  h.context.state.memoriesLoaded = true;
+  h.context.state.view = 'trash';
+  h.context.rememberPhoto(photo);
+  h.context.state.view = 'timeline';
+  h.context.rememberPhoto({ ...photo, deleted_at: '2026-11-27T00:00:00Z' });
+  await turn();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.context.state.memoryPhotos.length, 0);
+  assert.deepEqual(h.toasts, []);
+  h.context.rememberPhoto(photo);
+  await turn();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].data.uuid, photo.uuid);
+  h.requests[0].resolve({ ok: true });
+  await turn();
+});
 test('late reads and queued writes never leak into another library', async () => {
   const h = harness();
   const load = h.context.renderMemories(); await turn();

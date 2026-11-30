@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -94,6 +95,38 @@ func addWebVTTCuePosition(path string) error {
 		}
 	}
 	return os.WriteFile(path, []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n")+"\n"), 0644)
+}
+
+var webVTTCueTiming = regexp.MustCompile(`^(?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}[ \t]+-->[ \t]+(?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}(?:[ \t]|$)`)
+
+// PositionWebVTTCues moves the cue box inward from the video bottom while
+// keeping the browser's native caption styling and the cached track intact.
+func PositionWebVTTCues(data []byte, bottom int) []byte {
+	blocks := strings.Split(string(data), "\n\n")
+	position := fmt.Sprintf("line:%d%%,end", 100-bottom)
+	for index, block := range blocks {
+		lines := strings.Split(block, "\n")
+		if len(lines) < 2 || strings.HasPrefix(lines[0], "NOTE") || lines[0] == "STYLE" || lines[0] == "REGION" {
+			continue
+		}
+		for i := 0; i < 2; i++ {
+			match := webVTTCueTiming.FindStringIndex(lines[i])
+			if match == nil {
+				continue
+			}
+			timing := strings.TrimRight(lines[i][:match[1]], " \t")
+			settings := strings.Fields(lines[i][match[1]:])
+			for _, setting := range settings {
+				if !strings.HasPrefix(setting, "line:") {
+					timing += " " + setting
+				}
+			}
+			lines[i] = timing + " " + position
+			blocks[index] = strings.Join(lines, "\n")
+			break
+		}
+	}
+	return []byte(strings.Join(blocks, "\n\n"))
 }
 
 func ExternalSRTPath(videoPath string) string {
