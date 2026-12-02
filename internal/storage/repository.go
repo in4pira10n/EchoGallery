@@ -95,6 +95,8 @@ type Repository interface {
 	UpdatePhotoSourceMedia(id int64, userID int64, sourceRelPath string, originalName string, size int64, sourceModUnix int64) error
 	// UpdatePhotoMediaPath 更新媒体文件路径与显示名称，用于显式重命名。
 	UpdatePhotoMediaPath(id int64, userID int64, sourceRelPath string, storageRelPath string, originalName string, size int64, sourceModUnix int64) error
+	// MovePhotosToFolder updates paths and folder membership in one transaction.
+	MovePhotosToFolder(userID, albumID int64, photos []Photo, affectedPaths map[string]bool) error
 
 	// UpdatePhotoCapturedMetadata 更新拍摄时间与基础媒体元数据，用于重新扫描后修正旧记录。
 	UpdatePhotoCapturedMetadata(id int64, userID int64, takenAt time.Time, exif *PhotoEXIF, width int, height int, durationMS int64) error

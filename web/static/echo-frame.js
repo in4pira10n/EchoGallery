@@ -102,7 +102,7 @@ function bindEchoFrameSettings(host) {
       const albums = Array.isArray(result) ? result : (result.albums || []);
       const p = normalizeEchoFrameSettings(state.echoFrameSettings);
       if (p.album_library_id !== library) p.album_ids = [];
-      container.innerHTML = albums.map(a => `<label class="echo-frame-album-option"><input type="checkbox" value="${Number(a.id)}" data-echo-frame-album${p.album_ids.includes(Number(a.id)) ? ' checked' : ''}><span>${escapeHTML(a.name || echoFrameText('unnamedAlbum'))}</span></label>`).join('') || echoFrameText('noAlbums');
+      container.innerHTML = albums.map(a => `<label class="echo-frame-album-option"><input type="checkbox" value="${Number(a.id)}" data-echo-frame-album${p.album_ids.includes(Number(a.id)) ? ' checked' : ''}><span>${escapeHTML(albumDisplayTitle(a))}</span></label>`).join('') || echoFrameText('noAlbums');
     } catch (_) {
       albumsLoaded = false;
       container.textContent = echoFrameText('albumsLoadFailed');
@@ -582,7 +582,7 @@ function startEchoFrame() {
       if (!echoFrameAlive(frame)) return;
       const items = Array.isArray(albums) ? albums : albums.albums || [];
       // A modal must be inside the fullscreen element to remain visible.
-      const promise = appAlert(`${photo.original_name}\n${new Date(photo.taken_at).toLocaleString(echoFrameLocale())}\n${items.map(a => a.name).join(' · ') || echoFrameText('libraryRoot')}`, { title: echoFrameText('mediaInfo') });
+      const promise = appAlert(`${photo.original_name}\n${new Date(photo.taken_at).toLocaleString(echoFrameLocale())}\n${items.map(albumDisplayTitle).join(' · ') || echoFrameText('libraryRoot')}`, { title: echoFrameText('mediaInfo') });
       const modal = [...document.querySelectorAll('.blocking-dialog-overlay.open')].pop();
       if (modal) { root.appendChild(modal); frame.infoModal = modal; }
       await promise;

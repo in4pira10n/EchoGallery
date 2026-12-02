@@ -35,19 +35,20 @@ It is designed for people who want:
 
 ## Keyboard Shortcuts
 
-### Global shortcuts
+### Tab shortcuts
 
-- `Alt + 1`: Open Timeline
-- `Alt + 2`: Open Favorites
-- `Alt + 3`: Open Random Album
-- `Alt + 4`: Open Albums
-- `Alt + 5`: Open Memories
-- `Alt + 6`: Open Trash
-- `Alt + 7`: Open Settings
+- `1`: Open Timeline
+- `2`: Open Favorites
+- `3`: Open Random Album
+- `4`: Open Albums
+- `5`: Open Memories
+- `6`: Open Trash
+- `7`: Open Settings
 
 ### Full-size media viewer
 
 - `Esc`: Close the viewer
+- `H`: Show or hide viewer controls
 - `A`: Previous media
 - `D`: Next media
 - `Space`: Toggle slideshow playback

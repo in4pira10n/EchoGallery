@@ -1439,7 +1439,7 @@ html.fixed-touch-grid .photo-grid {
   --thumb-overlay-duration-size: 14px;
   --thumb-overlay-name-size: 13px;
   --thumb-overlay-bookmark-size: 14px;
-  --thumb-selected-overlay: rgba(255, 255, 255, .26);
+  --thumb-selected-overlay: rgba(255, 255, 255, .36);
   aspect-ratio: 1;
   background: var(--bg2);
   border-radius: var(--thumb-radius);
@@ -1456,7 +1456,7 @@ html.fixed-touch-grid .photo-grid {
 }
 
 [data-theme="dark"] .photo-thumb {
-  --thumb-selected-overlay: rgba(0, 0, 0, .24);
+  --thumb-selected-overlay: rgba(0, 0, 0, .34);
 }
 
 .photo-thumb::before {
@@ -1985,6 +1985,7 @@ body.selection-mode .date-select-all {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   z-index: 1;
   pointer-events: none;
   background:
@@ -2467,6 +2468,10 @@ body.selection-mode .date-select-all {
   text-overflow: ellipsis;
   padding-right: 12px;
   font-weight: 600;
+  cursor: text;
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .lightbox.is-share-lightbox .lightbox-header .lb-title {
@@ -2721,7 +2726,8 @@ body.selection-mode .date-select-all {
   user-select: none;
   background: transparent;
   opacity: var(--lightbox-underzoom-media-opacity);
-  transform: translate3d(0, calc(var(--lightbox-media-offset-y) + var(--lightbox-dismiss-translate-y)), 0) scale(calc(1 - (var(--lightbox-underzoom-progress) * 0.042) - (var(--lightbox-dismiss-progress) * 0.105)));
+  translate: 0 var(--lightbox-media-offset-y);
+  transform: translate3d(0, var(--lightbox-dismiss-translate-y), 0) scale(calc(1 - (var(--lightbox-underzoom-progress) * 0.042) - (var(--lightbox-dismiss-progress) * 0.105)));
   transform-origin: center center;
   transition:
     transform .28s cubic-bezier(.18, .9, .26, 1),
@@ -2760,8 +2766,10 @@ body.selection-mode .date-select-all {
 }
 
 .lightbox-body.lightbox-edge-fit .lightbox-media-frame {
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
+  padding-bottom: var(--lightbox-edge-fit-bottom-space, 0px);
   overflow: clip;
 }
 
@@ -2779,13 +2787,13 @@ body.selection-mode .date-select-all {
   background: transparent;
 }
 
-.lightbox-swipe-strip.active {
+.lightbox-swipe-strip.active.moving {
   display: block;
 }
 
 .lightbox-swipe-preview {
   position: absolute;
-  inset: 0;
+  inset: var(--lightbox-media-offset-y) 0 auto;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -2795,6 +2803,10 @@ body.selection-mode .date-select-all {
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
   transition: none;
+}
+
+.lightbox-swipe-preview.is-viewport-photo {
+  top: 0;
 }
 
 .lightbox-swipe-strip.animating .lightbox-swipe-preview {
@@ -3206,48 +3218,21 @@ body.selection-mode .date-select-all {
 .lightbox-video-progress-section-marker {
   position: absolute;
   top: 50%;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  box-shadow: none;
-  transform: translate(-50%, -50%);
-  pointer-events: auto;
-  appearance: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.lightbox-video-progress-section-marker::before {
-  content: "";
-  position: absolute;
-  inset: 11px;
+  width: 8px;
+  height: 8px;
   opacity: .58;
   border: 1px solid color-mix(in srgb, var(--accent) 42%, #fff);
-  border-radius: inherit;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 30%, rgba(255, 255, 255, .62));
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .1), 0 0 8px color-mix(in srgb, var(--accent-soft) 38%, rgba(255, 255, 255, .2));
-  transition: inset var(--lightbox-progress-transition), transform var(--lightbox-press-transition);
-}
-
-.lightbox-video-progress-section-marker:hover::before {
-  inset: 10px;
-}
-
-.lightbox-video-progress-section-marker:active::before {
-  transform: scale(var(--lightbox-press-scale));
-  transition: inset var(--lightbox-progress-transition), var(--lightbox-press-active-transition);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 .lightbox-video-progress-marker:hover,
 .lightbox-video-progress-marker:focus,
 .lightbox-video-progress-marker:focus-visible,
-.lightbox-video-progress-marker:active,
-.lightbox-video-progress-section-marker:hover,
-.lightbox-video-progress-section-marker:focus,
-.lightbox-video-progress-section-marker:focus-visible,
-.lightbox-video-progress-section-marker:active {
+.lightbox-video-progress-marker:active {
   background: transparent !important;
   box-shadow: none !important;
   outline: 0;
@@ -3462,6 +3447,12 @@ body.selection-mode .date-select-all {
   opacity: var(--lightbox-underzoom-controls-opacity);
   pointer-events: auto;
   transform: translateY(0);
+}
+
+.lightbox.ui-hidden-by-shortcut :is(.lightbox-header, .lightbox-info, .lb-nav, .lightbox-video-progress, .lb-touch-playback-toggle, .lightbox-volume-feedback) {
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
 }
 
 .lightbox-bookmark-menu {
@@ -8515,7 +8506,6 @@ html.echo-frame-open { overflow: hidden; }
 .album-card-picker {
   min-width: 0;
   min-height: 0;
-  overflow: visible;
   box-shadow: 0 8px 20px rgba(0, 0, 0, .06);
 }
 
@@ -10240,22 +10230,18 @@ html.echo-frame-open { overflow: hidden; }
 }
 
 @media (max-width: 900px) and (orientation: portrait) {
-  .lightbox-media-frame {
-    --lightbox-media-offset-y: 0px;
-  }
-
   /* iPhone 17 等新机型适配 */
-  html.ios-safe-area-phone .lightbox-media-frame {
+  html.ios-safe-area-phone .lightbox {
     --lightbox-media-offset-y: calc(-31px - env(safe-area-inset-bottom, 0px));
   }
 
   /* iPhone 8 等老机型适配 */
-  html.ios-home-button-phone .lightbox-media-frame {
+  html.ios-home-button-phone .lightbox {
     --lightbox-media-offset-y: -8px;
   }
 
   /* iPad 竖屏适配 */
-  html.ios-ipad-portrait .lightbox-media-frame {
+  html.ios-ipad-portrait .lightbox {
     --lightbox-media-offset-y: -32px;
   }
 

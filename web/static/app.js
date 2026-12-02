@@ -1144,6 +1144,7 @@ const icons = {
   deselectFav: '',
   selectionClear: '',
   selectionDownload: '',
+  selectionMove: '',
   selectionDeselectFavorite: '',
   selectionDelete: '',
   nonLike: '',
@@ -1200,6 +1201,7 @@ const icons = {
   contextReveal: '',
   contextDownload: '',
   contextAlbum: '',
+  contextMove: '',
   contextShare: '',
   contextDelete: '',
   contextRestore: '',
@@ -1317,6 +1319,7 @@ const svgIconFiles = {
   deselectFav: 'deselect-fav.svg',
   selectionClear: 'selection-clear.svg',
   selectionDownload: 'selection-download.svg',
+  selectionMove: 'sel-bar-move.svg',
   selectionDeselectFavorite: 'selection-deselect-favorite.svg',
   selectionDelete: 'selection-delete.svg',
   nonLike: 'non-like.svg',
@@ -1370,6 +1373,7 @@ const svgIconFiles = {
   contextReveal: 'context-reveal.svg',
   contextDownload: 'context-download.svg',
   contextAlbum: 'context-album.svg',
+  contextMove: 'context-move.svg',
   contextShare: 'context-share.svg',
   contextDelete: 'context-delete.svg',
   contextRestore: 'context-restore.svg',
@@ -2420,7 +2424,7 @@ function updateVideoBookmarkProgress(video = $('#lb-video'), photo = state.light
       const section = index + 1;
       const time = video.duration / 10 * section;
       const left = Math.max(0, Math.min(100, time / video.duration * 100));
-      return `<button type="button" class="lightbox-video-progress-section-marker" data-video-section="${section}" style="left:${left}%" title="${escapeHTML(copyText('app.interface.d_section_title', { section: section + 1 }))}" aria-label="${escapeHTML(copyText('app.interface.d_section_label', { section: section + 1 }))}"></button>`;
+      return `<span class="lightbox-video-progress-section-marker" style="left:${left}%" aria-hidden="true"></span>`;
     })
     : [];
   const bookmarkMarkers = bookmarks.map(bookmark => {
@@ -2842,21 +2846,15 @@ function seekVideoFromProgressClientX(track, clientX) {
   const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
   return seekVideoToTime(video, video.duration * ratio, { photo });
 }
-function jumpVideoToProgressMarker(marker) {
+function jumpVideoToBookmarkMarker(marker) {
   const video = $('#lb-video');
   const photo = state.lightboxPhotos[state.lightboxIndex];
   if (!marker || !video || video.classList.contains('hidden') || !Number.isFinite(video.duration) || video.duration <= 0) return false;
-  const bookmarkSlot = Number(marker.dataset.videoBookmarkSlot || 0);
-  if (bookmarkSlot) {
-    const bookmark = getVideoBookmarkSlot(photo, bookmarkSlot);
-    if (!bookmark) return false;
-    return seekVideoToTime(video, Number(bookmark.time) || 0, { photo, throttled: false });
-  }
-  const section = Number(marker.dataset.videoSection || 0);
-  if (section > 0) {
-    return seekVideoToTime(video, video.duration / 10 * section, { photo, throttled: false });
-  }
-  return false;
+  const slot = Number(marker.dataset.videoBookmarkSlot);
+  if (!slot) return false;
+  const bookmark = getVideoBookmarkSlot(photo, slot);
+  if (!bookmark) return false;
+  return seekVideoToTime(video, Number(bookmark.time) || 0, { photo, throttled: false });
 }
 function showVideoBookmarkMarkerHint(slot, duration = 1000) {
   const photo = state.lightboxPhotos[state.lightboxIndex];
@@ -2888,7 +2886,7 @@ function showVideoBookmarkMarkerHint(slot, duration = 1000) {
   }, Math.max(0, Number(duration) || 0));
   return true;
 }
-function nearestVideoProgressMarker(track, clientX, pointerType = '') {
+function nearestVideoBookmarkMarker(track, clientX, pointerType = '') {
   if (!track) return null;
   const rect = track.getBoundingClientRect();
   if (!rect.width) return null;
@@ -2912,9 +2910,9 @@ function nearestVideoProgressMarker(track, clientX, pointerType = '') {
 }
 function beginVideoProgressScrub(e, track) {
   if (!track || e.button > 0) return false;
-  const marker = e.target.closest('[data-video-bookmark-slot], [data-video-section]') || nearestVideoProgressMarker(track, e.clientX, e.pointerType);
-  if (marker && jumpVideoToProgressMarker(marker)) {
-    if (marker.dataset.videoBookmarkSlot) showVideoBookmarkMarkerHint(marker.dataset.videoBookmarkSlot);
+  const marker = e.target.closest('[data-video-bookmark-slot]') || nearestVideoBookmarkMarker(track, e.clientX, e.pointerType);
+  if (marker && jumpVideoToBookmarkMarker(marker)) {
+    showVideoBookmarkMarkerHint(marker.dataset.videoBookmarkSlot);
     state.videoProgressClickSuppressUntil = Date.now() + 450;
     e.preventDefault();
     e.stopPropagation();
@@ -3686,6 +3684,11 @@ function shouldToggleLightboxUiFromClick(target) {
 function toggleLightboxUiIdle() {
   const lightbox = $('#lightbox');
   if (!lightbox || !lightbox.classList.contains('open')) return;
+  if (lightbox.classList.contains('ui-hidden-by-shortcut')) {
+    lightbox.classList.remove('ui-hidden-by-shortcut');
+    refreshLightboxUiActivity();
+    return;
+  }
   if (lightboxUIIdleSeconds() > 0) {
     refreshLightboxUiActivity();
     return;
@@ -4191,6 +4194,8 @@ function setLightboxSwipePreviewImage(selector, photo, options = {}) {
   image.onload = image.onerror = null;
   image.removeAttribute('src');
   image.classList.toggle('is-empty', !photo);
+  image.classList.remove('is-viewport-photo');
+  image.style.height = '';
   image.style.objectFit = '';
   image.style.objectPosition = '';
   if (!photo) return;
@@ -4200,7 +4205,11 @@ function setLightboxSwipePreviewImage(selector, photo, options = {}) {
   const height = Number(photo.height);
   if (body && width > 0 && height > 0 && !isVideoMedia(photo)) {
     const fit = lightboxImageFit(width, height, body.clientWidth, body.clientHeight, isTouchLikeDevice());
-    if (fit.edge || fit.long) image.style.objectFit = 'cover';
+    if (fit.edge || fit.long) {
+      image.classList.add('is-viewport-photo');
+      image.style.objectFit = 'cover';
+    }
+    if (fit.edge) image.style.height = `${fit.visibleHeight}px`;
     if (fit.long) {
       const overflow = Math.max(1, height * fit.scale - body.clientHeight);
       image.style.objectPosition = `center ${currentImage ? clampLightboxValue(body.scrollTop / overflow, 0, 1) * 100 : 0}%`;
@@ -4242,6 +4251,7 @@ function setLightboxSwipePreviewTransform(x, animate = false, direction = 0) {
   const strip = $('#lb-swipe-strip');
   if (!strip) return;
   const width = Math.max(1, Number(strip.dataset.swipeWidth) || strip.clientWidth || window.innerWidth || 1);
+  if (x !== 0 || animate) strip.classList.add('moving');
   strip.classList.toggle('animating', !!animate);
   strip.classList.toggle('show-divider', !!direction && Math.abs(x) > 6);
   strip.style.setProperty('--lightbox-swipe-divider-x', `${Math.round(lightboxSwipeDividerTranslate(x, width, direction))}px`);
@@ -4292,13 +4302,13 @@ function resetLightboxSwipePreview({ animate = false, direction = 0 } = {}) {
     lightboxSwipeResetTimer = window.setTimeout(() => {
       if (revision !== lightboxSwipeRevision || state.lightboxSwipe) return;
       releaseLightboxSwipeImages();
-      strip.classList.remove('active', 'animating', 'show-divider');
+      strip.classList.remove('active', 'animating', 'moving', 'show-divider');
       setLightboxSwipePreviewTransform(0, false, 0);
     }, lightboxSwipeAnimationMs + 40);
     return;
   }
   releaseLightboxSwipeImages();
-  strip.classList.remove('active', 'animating', 'show-divider');
+  strip.classList.remove('active', 'animating', 'moving', 'show-divider');
   strip.style.removeProperty('--lightbox-swipe-divider-x');
   setLightboxSwipePreviewTransform(0, false, 0);
 }
@@ -4690,11 +4700,17 @@ function lightboxImageFit(width, height, viewportWidth, viewportHeight, touch) {
   const widthScale = viewportWidth / width;
   const heightScale = viewportHeight / height;
   const contain = Math.min(widthScale, heightScale);
-  const cover = Math.max(widthScale, heightScale);
   const long = height >= 2.5 * width && height * widthScale > 1.2 * viewportHeight;
-  // Phone screenshots from nearby screen sizes may need a tiny center crop.
-  const edge = touch && cover / contain <= 1.03;
-  return { scale: long ? widthScale : edge ? cover : contain, long, edge };
+  // The iOS lightbox body extends into the safe area. Compare the photo
+  // against the part the user can actually see.
+  const visualViewport = window.visualViewport;
+  const visibleHeight = touch && visualViewport?.scale === 1
+    ? Math.min(viewportHeight, visualViewport.height || viewportHeight)
+    : viewportHeight;
+  const visibleHeightScale = visibleHeight / height;
+  const cover = Math.max(widthScale, visibleHeightScale);
+  const edge = touch && !long && cover / Math.min(widthScale, visibleHeightScale) <= 1.03;
+  return { scale: long ? widthScale : edge ? cover : contain, long, edge, visibleHeight };
 }
 function cancelLightboxImageZoomAnimation() {
   state.lightboxImageZoomAnimation?.cancel();
@@ -4723,7 +4739,7 @@ function toggleLightboxImageZoom(clientX, clientY) {
     const animation = image.animate([
       { transform: from, transformOrigin: 'top left' },
       { transform: 'none', transformOrigin: 'top left' },
-    ], { duration: 220, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+    ], { duration: 300, easing: 'cubic-bezier(.22, .65, .28, 1)' });
     state.lightboxImageZoomAnimation = animation;
     const clear = () => { if (state.lightboxImageZoomAnimation === animation) state.lightboxImageZoomAnimation = null; };
     animation.finished.then(clear, clear);
@@ -4755,14 +4771,16 @@ function applyLightboxZoom({ resetScroll = false, focusScroll = false } = {}) {
       ? Math.min(viewportWidth / width, viewportHeight / height)
       : useFullFit ? imageFit.scale : Math.min(1, imageFit.scale);
     const displayScale = fitScale * (effective.zoom / 100);
-    const targetWidth = Math.max(1, Math.round(width * displayScale));
-    const targetHeight = Math.max(1, Math.round(height * displayScale));
     longFit = !!imageFit?.long && effective.zoom === 100;
     edgeFit = !!imageFit?.edge && effective.zoom === 100;
+    const roundSize = edgeFit ? Math.ceil : Math.round;
+    const targetWidth = Math.max(1, roundSize(width * displayScale));
+    const targetHeight = Math.max(1, roundSize(height * displayScale));
     alignPhotoToViewport = !!(imageFit?.long || imageFit?.edge);
     const wasLongFit = body.classList.contains('lightbox-long-fit');
     const sameImageSize = img?.style.width === `${targetWidth}px` && img.style.height === `${targetHeight}px`;
     if (focusScroll || resetScroll || !sameImageSize) cancelLightboxImageZoomAnimation();
+    if (edgeFit) body.style.setProperty('--lightbox-edge-fit-bottom-space', `${viewportHeight - imageFit.visibleHeight}px`);
     body.classList.toggle('lightbox-edge-fit', edgeFit);
     body.classList.toggle('lightbox-viewport-photo', alignPhotoToViewport);
     if (img) {
@@ -5411,7 +5429,7 @@ async function searchAlbums(query, signal) {
   }
   const needle = query.trim().toLowerCase();
   return (state.searchAlbumCache || []).filter(album => {
-    const haystack = `${album.name || ''} ${album.description || ''}`.toLowerCase();
+    const haystack = `${albumDisplayTitle(album)} ${album.name || ''} ${album.description || ''}`.toLowerCase();
     return haystack.includes(needle);
   }).slice(0, 24);
 }
@@ -5459,7 +5477,7 @@ function renderSearchResults() {
       const smartAlbum = String(album && album.source_kind || '').trim() === 'smart';
       const description = String(album.description || '').trim() || (smartAlbum ? smartAlbumDescribeRules(album.smart_rules || []) : '');
       const cover = album.cover_uuid
-        ? `<img loading="lazy" src="${mediaThumbURLFromUUID(album.cover_uuid)}" alt="${escapeHTML(album.name || '')}">`
+        ? `<img loading="lazy" src="${mediaThumbURLFromUUID(album.cover_uuid)}" alt="${escapeHTML(albumDisplayTitle(album))}">`
         : `<span class="search-result-album-icon">${smartAlbum ? icons.albumIntelligence : icons.album}</span>`;
       card.innerHTML = `
         <span class="search-result-thumb">
@@ -5467,7 +5485,7 @@ function renderSearchResults() {
           <span class="search-result-kind">${smartAlbum ? copyText('app.interface.albumSmart') : copyText('app.interface.s_c657c81e6b')}</span>
         </span>
         <span class="search-result-main">
-          <strong>${escapeHTML(album.name || copyText('app.interface.s_6ec77177ba'))}</strong>
+          <strong>${escapeHTML(albumDisplayTitle(album))}</strong>
           <span>${escapeHTML(copyText('app.interface.runtime.mediaCount', { count: album.photo_count || 0 }))}${description ? ` · ${escapeHTML(description)}` : ''}</span>
         </span>`;
       card.addEventListener('click', () => {
@@ -5546,23 +5564,19 @@ function handleViewNumberShortcut(e) {
     e.stopImmediatePropagation();
     return true;
   }
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  if (state.searchOpen || _ctxMenu || document.querySelector('.modal-overlay.open')) return false;
+  if ($('#lightbox')?.classList.contains('open')) return false;
+  if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
   if (shouldIgnoreGlobalShortcut(e.target)) return false;
-  const code = String(e.code || '');
-  let index = -1;
-  if (/^Digit[1-7]$/.test(code)) {
-    index = Number(code.slice(5)) - 1;
-  } else if (/^Numpad[1-7]$/.test(code)) {
-    index = Number(code.slice(6)) - 1;
-  }
-  if (index < 0) return false;
-  const view = viewShortcutMap()[index];
+  if (!/^[1-7]$/.test(e.key)) return false;
+  const view = viewShortcutMap()[Number(e.key) - 1];
   if (!view) return false;
   e.preventDefault();
   e.stopImmediatePropagation();
-  closeLightbox();
-  closeDrawer();
-  switchView(view);
+  if (!e.repeat) {
+    closeDrawer();
+    switchView(view);
+  }
   return true;
 }
 function handleAlbumSwitchShortcut(e) {
@@ -6280,6 +6294,13 @@ function toggleLightboxDanmaku() {
 }
 function handleLightboxKeydown(e) {
   if (shouldIgnoreGlobalShortcut(e.target)) return false;
+  if (window.EchoGalleryLightbox?.isUIToggleShortcut?.(e) && !state.searchOpen && !_ctxMenu
+      && !document.querySelector('.modal-overlay.open')) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) toggleLightboxUiFromShortcut();
+    return true;
+  }
   if (!e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'ArrowRight' || e.code === 'ArrowRight')
       && isVideoMedia(state.lightboxPhotos[state.lightboxIndex]) && !document.querySelector('.modal-overlay.open')) {
     e.preventDefault();
@@ -9040,6 +9061,7 @@ async function renderRandomAlbum() {
     }),
   ]);
   $('#topbar-meta').innerHTML = renderSelectionBarMarkup({
+    includeMoveToFolder: writable,
     extraAction: writable ? `${renderAddToAlbumSelectionAction()}<button class="btn-icon" id="delete-sel-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.deleteSelectedMedia'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.deleteSelectedMedia'))}">${icons.selectionDelete}</button>` : '',
   }) + renderMediaKindFilterControl();
   $('#topbar-actions').innerHTML = renderTopbarLeadingGroup([
@@ -12398,12 +12420,14 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
 }
 
 // ── 时间线视图 ─────────────────────────────────────────
-function renderSelectionBarMarkup({ barID = 'sel-bar', countID = 'sel-count', clearButtonID = 'clear-sel-btn', extraAction = '', actions = '', includeDeselectFavorite = true } = {}) {
+function renderSelectionBarMarkup({ barID = 'sel-bar', countID = 'sel-count', clearButtonID = 'clear-sel-btn', extraAction = '', actions = '', includeDeselectFavorite = true, includeMoveToFolder = false } = {}) {
   const downloadLabel = copyText('app.interface.d_45360bd7f1', { v0: (mediaArchiveSaveLabel()) });
   const deselectFavoriteLabel = copyText('app.interface.s_3e6dbf75b7');
+  const moveLabel = escapeHTML(copyText('app.interface.runtime.moveToFolder'));
   const defaultActions = `
     <button class="btn-icon" id="download-sel-btn" type="button" title="${escapeHTML(downloadLabel)}" aria-label="${escapeHTML(downloadLabel)}">${icons.selectionDownload}</button>
-    ${includeDeselectFavorite ? `<button class="btn-icon" id="deselect-favorite-sel-btn" type="button" title="${deselectFavoriteLabel}" aria-label="${deselectFavoriteLabel}">${icons.selectionDeselectFavorite || icons.deselectFav || icons.favorite}</button>` : ''}`;
+    ${includeDeselectFavorite ? `<button class="btn-icon" id="deselect-favorite-sel-btn" type="button" title="${deselectFavoriteLabel}" aria-label="${deselectFavoriteLabel}">${icons.selectionDeselectFavorite || icons.deselectFav || icons.favorite}</button>` : ''}
+    ${includeMoveToFolder ? `<button class="btn-icon" id="move-to-folder-sel-btn" type="button" title="${moveLabel}" aria-label="${moveLabel}">${icons.selectionMove || icons.contextMove || icons.albumCardFolder}</button>` : ''}`;
   return `<span id="${barID}" class="selected-bar">
     <button class="btn-icon" id="${clearButtonID}" type="button" title="${escapeHTML(copyText('app.interface.selectionCancel'))}" aria-label="${escapeHTML(copyText('app.interface.selectionCancel'))}">${icons.selectionClear}</button>
     <span class="selected-count" id="${countID}" aria-label="${escapeHTML(copyText('app.interface.runtime.selectedCountAria'))}">0</span>
@@ -12427,6 +12451,7 @@ function bindSelectionBarHandlers({ extraButtonID = '', extraAction, actionBindi
   $(`#${clearButtonID}`)?.addEventListener('click', clearSelection);
   $('#download-sel-btn')?.addEventListener('click', downloadSelected);
   $('#deselect-favorite-sel-btn')?.addEventListener('click', deselectFavoriteSelected);
+  $('#move-to-folder-sel-btn')?.addEventListener('click', () => openAlbumPickerModal([...state.selected], { move: true }));
   if (extraButtonID && typeof extraAction === 'function') {
     $(`#${extraButtonID}`)?.addEventListener('click', extraAction);
   }
@@ -12481,6 +12506,7 @@ async function renderTimeline() {
   $('#topbar-title').textContent = copyText('app.interface.s_4f8ef92599');
   $('#topbar-leading').innerHTML = renderTimelineOrderControl();
   $('#topbar-meta').innerHTML = renderSelectionBarMarkup({
+    includeMoveToFolder: writable,
     extraAction: writable ? `${renderAddToAlbumSelectionAction()}<button class="btn-icon" id="delete-sel-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.deleteSelectedMedia'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.deleteSelectedMedia'))}">${icons.selectionDelete}</button>` : '',
   }) + `<span class="timeline-jump-status" id="timeline-jump-status" hidden></span>` + renderMediaKindFilterControl();
   $('#topbar-actions').innerHTML = `<div class="topbar-action-group">${renderTopbarGlassButton({ id: 'timeline-load-all-btn', icon: icons.topbarLoadAll, label: copyText('app.interface.s_118c2fd3f5') })}${writable ? renderTopbarGlassButton({ id: 'upload-btn', icon: icons.topbarUpload, label: copyText('app.interface.s_a977650db1'), variant: 'accent' }) : ''}</div>`;
@@ -12753,6 +12779,7 @@ async function renderFavorites() {
   ]);
   $('#topbar-meta').innerHTML = renderSelectionBarMarkup({
     includeDeselectFavorite: false,
+    includeMoveToFolder: writable,
     extraAction: writable
       ? `${renderAddToAlbumSelectionAction()}<button class="btn-icon" id="unfavorite-sel-btn" type="button" title="${escapeHTML(copyText('app.interface.s_db0b6c0ec7'))}" aria-label="${escapeHTML(copyText('app.interface.s_db0b6c0ec7'))}">${icons.dislike || icons.favorite}</button>`
       : '',
@@ -13204,15 +13231,6 @@ function stableMediaPlaceholderColor(photo) {
   return `hsl(${hue} 20% 82%)`;
 }
 
-function videoFormatLabel(photo) {
-  const ext = mediaExtension(photo).replace(/^\./, '').trim();
-  if (ext) return ext.toUpperCase();
-  const mime = String((photo && photo.mime_type) || '').toLowerCase();
-  if (mime.includes('quicktime')) return 'MOV';
-  const subtype = mime.split('/')[1]?.split(';')[0]?.trim();
-  return subtype ? subtype.replace(/^x-/, '').toUpperCase() : 'VIDEO';
-}
-
 function formatDuration(durationMS) {
   const totalSeconds = Math.max(0, Math.floor((durationMS || 0) / 1000));
   const hours = Math.floor(totalSeconds / 3600);
@@ -13451,20 +13469,20 @@ function seekVideoToTime(video, time, options = {}) {
 
 function buildLightboxInfoItems(photo) {
   if (!photo) return [];
+  const isVideo = isVideoMedia(photo);
   const weekday = mediaWeekdayIndex(photo.taken_at);
   const dateIcon = weekday ? (icons[`infoDateDay${weekday}`] || icons.infoDate) : icons.infoDate;
   const base = [
-    [isVideoMedia(photo) ? icons.mediaVideo : icons.mediaImage, copyText('app.interface.s_e4e46c7235'), isVideoMedia(photo) ? copyText('app.interface.mediaVideo') : copyText('app.interface.mediaImage')],
-    [icons.infoMime, 'MIME', photo.mime_type],
+    [isVideo ? icons.mediaVideo : icons.mediaImage, copyText('app.interface.s_e4e46c7235'), window.EchoGalleryLightbox.mediaFormatLabel(photo.original_name, photo.mime_type)],
     [dateIcon, copyText('app.interface.s_130ac85d9b'), formatMediaDateTime(photo.taken_at)],
     [icons.infoDimensions, copyText('app.interface.s_94a6711f24'), photo.width && photo.height ? `${photo.width} × ${photo.height}` : ''],
-    [icons.infoFileSize, copyText('app.interface.s_fd20702c73'), formatSizeMB(photo.size)],
+    [icons.infoSize, copyText('app.interface.s_fd20702c73'), formatSizeMB(photo.size)],
   ];
-  if (!isVideoMedia(photo)) {
+  if (!isVideo) {
     return compactInfoItems([
-      ...base.slice(0, 4),
+      ...base.slice(0, -1),
       [icons.infoRatio, copyText('app.interface.s_f05f921f10'), aspectRatioLabel(photo.width, photo.height)],
-      base[4],
+      base[base.length - 1],
       ...buildExifInfoItems(photo),
     ]);
   }
@@ -13923,6 +13941,7 @@ function photoContextMenuItems(photo, thumbEl, listRef, containingAlbums = [], o
     { role: 'timeline', icon: icons.contextTimeline, label: copyText('app.interface.s_2cf712b27f'), action: () => openInTimeline(photo.id) },
     { role: 'favorite', icon: favoriteIcon || icons.contextFavorite, label: favoriteLabel, action: favoriteAction },
     canWriteMedia() ? { role: 'album-add', icon: icons.plus || icons.contextAlbum, label: copyText('app.interface.albumAddToAlbum'), action: () => addSinglePhotoToAlbum(photo.id) } : null,
+    canWriteMedia() ? { role: 'move-to-folder', icon: icons.contextMove || icons.albumCardFolder, label: copyText('app.interface.runtime.moveToFolder'), action: () => openAlbumPickerModal(isSelected ? [...state.selected] : [photo.id], { move: true }) } : null,
     isVideoMedia(photo) && canWriteMedia() ? { role: 'refresh-video-thumbnail', icon: icons.refresh, label: copyText('app.interface.refreshVideoThumbnail'), action: () => refreshVideoThumbnail(photo) } : null,
     { role: 'reveal', icon: icons.contextReveal, label: copyText('app.interface.mediaOpenInFileManager'), action: () => revealInFinder(photo.id) },
     { role: 'download', icon: icons.contextDownload, label: singleMediaSaveLabel(), action: () => confirmDownloadAction(copyText('app.interface.d_66274d1532', { v0: (singleMediaSaveLabel()) }), () => saveOrDownloadMedia(photo)) },
@@ -14915,8 +14934,7 @@ function invalidateAlbumListState() {
 
 function albumContextMenuItems(album, options = {}) {
   const { includeView = true, mobile = false } = options;
-  const folderAlbum = String(album && album.source_kind || '').trim() === 'folder'
-    || String(album && album.description || '').trim() === copyText('app.interface.s_326155a897');
+  const folderAlbum = isFolderAlbum(album);
   const smartAlbum = String(album && album.source_kind || '').trim() === 'smart';
   const items = [];
   if (includeView) {
@@ -15732,7 +15750,7 @@ function renderAlbumGrid() {
 
 function isFolderAlbum(album) {
   return String(album && album.source_kind || '').trim() === 'folder'
-    || String(album && album.description || '').trim() === copyText('app.interface.s_326155a897');
+    || (!album?.source_kind && String(album?.description || '').trim() === '自动从文件夹导入');
 }
 
 function normalizeAlbumPath(value = '') {
@@ -15744,12 +15762,13 @@ function normalizeAlbumPath(value = '') {
 }
 
 function folderAlbumPath(album) {
-  if (!isFolderAlbum(album)) return '';
+  if (!isFolderAlbum(album) || isRootFolderAlbum(album)) return '';
   return normalizeAlbumPath(album.source_rel_path || album.name || '');
 }
 
 function albumDisplayTitle(album) {
   if (!album) return '';
+  if (isRootFolderAlbum(album)) return copyText('app.interface.s_18755acbbb');
   const path = folderAlbumPath(album);
   if (!path) return String(album.name || '').trim() || copyText('app.interface.s_c657c81e6b');
   const parts = path.split('/').filter(Boolean);
@@ -15761,10 +15780,11 @@ function isRootFolderAlbum(album) {
   return isFolderAlbum(album)
     && !normalizeAlbumPath(album && (album.source_rel_path || ''))
     // SQLite stores the root name independently of the current UI language.
-    && (name === '根目录' || name === copyText('app.interface.s_18755acbbb'));
+    && name === '根目录';
 }
 
 function albumRelativeAddress(album) {
+  if (isRootFolderAlbum(album)) return '';
   const path = folderAlbumPath(album);
   return path || String(album && album.description || '').trim();
 }
@@ -15798,7 +15818,7 @@ function albumChildrenForParent(parentPath = '', kindFilter = 'all') {
 }
 
 function albumChildAlbumsForDetail(album) {
-  if (!isFolderAlbum(album)) return [];
+  if (!isFolderAlbum(album) || isRootFolderAlbum(album)) return [];
   const currentID = Number(album && album.id);
   return albumChildrenForParent(folderAlbumPath(album))
     .filter(child => Number(child && child.id) !== currentID);
@@ -15810,7 +15830,7 @@ function albumSiblingList(album = state.currentAlbum) {
 }
 
 function albumDirectChildCount(album) {
-  if (!album || !isFolderAlbum(album)) return 0;
+  if (!isFolderAlbum(album) || isRootFolderAlbum(album)) return 0;
   const index = buildAlbumChildrenIndex();
   const currentID = Number(album.id);
   return (index.get(folderAlbumPath(album)) || [])
@@ -15875,11 +15895,13 @@ function makeAlbumCard(album, options = {}) {
   const picker = options.picker === true;
   const smartAlbum = String(album && album.source_kind || '').trim() === 'smart';
   const albumKind = smartAlbum ? 'smart' : isFolderAlbum(album) ? 'folder' : 'user';
-  const rootAlbum = isRootFolderAlbum(album) || options.rootEntry === true;
+  const libraryRoot = !options.rootEntry && isRootFolderAlbum(album);
+  const rootAlbum = libraryRoot || options.rootEntry === true;
   const albumKindLabel = albumKind === 'folder' ? copyText('app.interface.s_46ecac2910') : albumKind === 'smart' ? copyText('app.interface.albumSmart') : copyText('app.interface.s_05b503551a');
   const albumKindIcon = albumKind === 'folder' ? icons.albumCardFolder : albumKind === 'smart' ? icons.albumIntelligence : icons.albumCardUser;
-  const title = albumDisplayTitle(album);
-  const description = albumKind === 'smart'
+  const title = options.rootEntry === true ? copyText('app.interface.s_18755acbbb') : albumDisplayTitle(album);
+  const rootLabel = options.rootEntry === true ? copyText('app.echoFrame.libraryRoot') : '';
+  const description = libraryRoot ? copyText('app.interface.albumLibraryRoot') : albumKind === 'smart'
     ? String(album.description || '').trim() || smartAlbumDescribeRules(album.smart_rules || []) || copyText('app.interface.s_d3282923b5')
     : albumRelativeAddress(album) || (albumKind === 'folder' ? copyText('app.interface.s_7c1e875802') : copyText('app.interface.albumUserCreated'));
   const itemCount = Number.isFinite(Number(options.itemCount)) ? Math.max(0, Number(options.itemCount)) : albumItemCount(album);
@@ -15895,7 +15917,7 @@ function makeAlbumCard(album, options = {}) {
 	  <div class="album-name" title="${escapeHTML(title)}">${escapeHTML(title)}</div>
     <div class="album-subtitle-space"><div class="album-subtitle">${escapeHTML(description)}</div></div>
     <div class="album-count-row">${icons.albumCardCount || icons.photo}<span>${escapeHTML(copyText('app.interface.runtime.albumItemCount', { count: itemCount }))}</span></div>
-    ${rootAlbum ? `<span class="album-root-label">${copyText('app.echoFrame.libraryRoot')}</span>` : ''}
+    ${rootLabel && rootLabel !== title ? `<span class="album-root-label">${escapeHTML(rootLabel)}</span>` : ''}
   </div>`;
   const kind = el('span', 'album-kind', albumKindIcon);
   kind.title = albumKindLabel;
@@ -15974,7 +15996,10 @@ function albumDetailPillContent(album) {
   <span class="album-detail-title" title="${escapeHTML(albumRelativeAddress(album) || albumDisplayTitle(album))}">${escapeHTML(albumDisplayTitle(album))}</span>`;
 }
 
+let albumContentRevision = 0;
+
 async function renderAlbumDetail() {
+  const revision = albumContentRevision;
   let album = state.currentAlbum;
   if (state.currentAlbumID && (!state.albumsLoaded || !(state.albums || []).some(item => Number(item && item.id) === Number(state.currentAlbumID)))) {
     void ensureAlbumsLoaded().catch(e => {
@@ -16009,6 +16034,7 @@ async function renderAlbumDetail() {
   $('#topbar-meta').innerHTML = showFolderListing
     ? renderAlbumViewModeControl()
     : renderSelectionBarMarkup({
+      includeMoveToFolder: writable,
       extraAction: writable
         ? `${renderAddToAlbumSelectionAction()}<button class="btn-icon" id="delete-sel-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.deleteSelectedMedia'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.deleteSelectedMedia'))}">${icons.selectionDelete}</button>`
         : '',
@@ -16130,7 +16156,7 @@ ${showFolderListing ? '' : `<div class="album-detail-bottom-controls" id="album-
     try {
       state.albumLocatingActive = true;
       const located = await loadAlbumLocateWindow(album.id, state.pendingAlbumPhotoID, locateController.signal);
-      if (locateRequestID !== state.albumLocateRequestID || locateController.signal.aborted) return;
+      if (revision !== albumContentRevision || locateRequestID !== state.albumLocateRequestID || locateController.signal.aborted) return;
       if (state.albumLocateAbortController === locateController) state.albumLocateAbortController = null;
       state.albumPhotos = Array.isArray(located && located.photos) ? located.photos : [];
       state.albumLocateMissingBeforeCount = Math.max(0, Number(located && located.missing_before_count) || 0);
@@ -16155,6 +16181,7 @@ ${showFolderListing ? '' : `<div class="album-detail-bottom-controls" id="album-
   }
   state.albumLocatingActive = false;
   await loadMoreAlbumPhotos();
+  if (revision !== albumContentRevision) return;
   state.albumDetailLoadedKey = detailStateKey;
   await focusPendingAlbumPhoto();
   observeLoadMore('load-more-top', loadMoreAlbumBefore, () => state.albumHasBefore && !albumUsesManualBeforeLoading() && !state.albumLoadingBefore && !state.albumLoading, { rootMargin: '50% 0px 0px 0px' });
@@ -16243,6 +16270,7 @@ async function deleteAlbum(album) {
 async function loadMoreAlbumPhotos() {
   if (state.albumLoading || !state.albumHasMore || !state.currentAlbum) return;
   state.albumLoading = true;
+  const revision = albumContentRevision;
 	try {
 		const id = state.currentAlbum.id;
 		const params = new URLSearchParams();
@@ -16252,6 +16280,7 @@ async function loadMoreAlbumPhotos() {
 		const query = params.toString();
 		const url = `/api/media/albums/${id}` + (query ? `?${query}` : '');
 		const page = await api.get(url);
+    if (revision !== albumContentRevision) return;
     const photos = page.photos || [];
     state.albumPhotos.push(...photos);
     state.albumCursor = page.next_cursor || '';
@@ -16260,11 +16289,13 @@ async function loadMoreAlbumPhotos() {
     requestVisibleThumbnailWarmup(`album:${id}`, photos);
   } catch(e) { console.error(e); }
   finally {
-    state.albumLoading = false;
-    updateLoadMoreUI('load-more-top', state.albumHasBefore);
-    updateLoadMoreUI('load-more', state.albumHasMore);
-    observeLoadMore('load-more', loadMoreAlbumPhotos, () => state.albumHasMore && !state.albumLoading);
-    maybeLoadMoreImmediately('load-more', loadMoreAlbumPhotos, () => state.albumHasMore && !state.albumLoading);
+    if (revision === albumContentRevision) {
+      state.albumLoading = false;
+      updateLoadMoreUI('load-more-top', state.albumHasBefore);
+      updateLoadMoreUI('load-more', state.albumHasMore);
+      observeLoadMore('load-more', loadMoreAlbumPhotos, () => state.albumHasMore && !state.albumLoading);
+      maybeLoadMoreImmediately('load-more', loadMoreAlbumPhotos, () => state.albumHasMore && !state.albumLoading);
+    }
   }
 }
 
@@ -16284,8 +16315,10 @@ async function loadMoreAlbumBefore() {
     return;
   }
   state.albumLoadingBefore = true;
+  const revision = albumContentRevision;
   try {
     const page = await loadAlbumBeforeWindow(state.currentAlbum.id, firstPhoto.id);
+    if (revision !== albumContentRevision) return;
     const prependPhotos = Array.isArray(page && page.photos) ? page.photos : [];
     if (!prependPhotos.length) {
       state.albumHasBefore = false;
@@ -16312,12 +16345,14 @@ async function loadMoreAlbumBefore() {
   } catch (e) {
     if (!e || e.name !== 'AbortError') console.error(e);
   } finally {
-    state.albumLoadingBefore = false;
-    updateLoadMoreUI('load-more-top', state.albumHasBefore);
-    if (!albumUsesManualBeforeLoading()) {
-      requestAnimationFrame(() => {
-        maybeTriggerAlbumBeforeLoadFromVisibleBoundary();
-      });
+    if (revision === albumContentRevision) {
+      state.albumLoadingBefore = false;
+      updateLoadMoreUI('load-more-top', state.albumHasBefore);
+      if (!albumUsesManualBeforeLoading()) {
+        requestAnimationFrame(() => {
+          maybeTriggerAlbumBeforeLoadFromVisibleBoundary();
+        });
+      }
     }
   }
 }
@@ -16975,21 +17010,37 @@ function refreshLightboxUiActivity() {
   if (!lightbox || !lightbox.classList.contains('open')) return;
   lightbox.classList.remove('ui-idle');
   clearTimeout(state.lightboxUiIdleTimer);
+  state.lightboxUiIdleTimer = null;
+  if (lightbox.classList.contains('ui-hidden-by-shortcut')) return;
   const idleSeconds = lightboxUIIdleSeconds();
   if (idleSeconds > 0) {
     state.lightboxUiIdleTimer = setTimeout(() => {
       const current = $('#lightbox');
       if (!current || !current.classList.contains('open')) return;
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && $('#lb-title')?.contains(selection.anchorNode)) {
+        refreshLightboxUiActivity();
+        return;
+      }
       current.classList.add('ui-idle');
     }, idleSeconds * 1000);
   }
+}
+function toggleLightboxUiFromShortcut() {
+  const lightbox = $('#lightbox.open');
+  if (!lightbox) return;
+  const hidden = lightbox.classList.contains('ui-hidden-by-shortcut');
+  const idle = lightbox.classList.contains('ui-idle');
+  lightbox.classList.toggle('ui-hidden-by-shortcut', !hidden && !idle);
+  refreshLightboxUiActivity();
+  if (lightbox.classList.contains('ui-hidden-by-shortcut')) focusLightboxKeyboardSurface();
 }
 function clearLightboxUiIdleTimer() {
   clearTimeout(state.lightboxUiIdleTimer);
   state.lightboxUiIdleTimer = null;
   clearTimeout(state.lightboxInfoInteractionTimer);
   state.lightboxInfoInteractionTimer = null;
-  $('#lightbox')?.classList.remove('ui-idle', 'lightbox-info-interacting');
+  $('#lightbox')?.classList.remove('ui-idle', 'ui-hidden-by-shortcut', 'lightbox-info-interacting');
 }
 function markLightboxInfoInteraction(settleMs = 1100) {
   const lightbox = $('#lightbox');
@@ -17265,11 +17316,11 @@ function bindGlobal() {
     if (e.target.closest('#lb-more')) showCurrentLightboxContextMenu();
     if (e.target.closest('#lb-fit-height')) setLightboxFit();
     if (e.target.closest('#lb-slideshow-toggle')) toggleSlideshow();
-    const progressMarker = e.target.closest('#lb-video-progress [data-video-bookmark-slot], #lb-video-progress [data-video-section]');
+    const progressMarker = e.target.closest('#lb-video-progress [data-video-bookmark-slot]');
     if (progressMarker) {
       e.preventDefault();
       e.stopPropagation();
-      jumpVideoToProgressMarker(progressMarker);
+      jumpVideoToBookmarkMarker(progressMarker);
       return;
     }
     const bookmarkDelete = e.target.closest('[data-video-bookmark-delete]');
@@ -17679,7 +17730,6 @@ async function openLightbox(photos, index, options = {}) {
   resetLightboxFocusPoint();
   resetLightboxTemporaryZoom();
   setLightboxMediaLoading(true);
-  applyLightboxZoom();
   lockPageScrollForLightbox();
   $('#lightbox').classList.add('open');
   const runtime = mediaLoadingRuntime();
@@ -18628,11 +18678,15 @@ async function submitRenameMedia() {
     const updated = (resp && resp.data) || { ...photo, original_name: `${name}${splitMediaFileName(photo.original_name).extension}` };
     updateMediaNameInCollections(updated);
     closeRenameMediaModal();
+    const subtitles = resetSubtitleMatchCacheIfNeeded();
+    subtitles.tracks.delete(Number(photo.id));
     renderView();
     if ($('#lightbox')?.classList.contains('open')) lbRender();
-    showToast((resp && resp.message) || copyText('app.interface.s_7f001bd423'));
+    showToast(copyText(resp?.sync_failed ? 'app.interface.runtime.renameLibrarySyncFailed' : 'app.interface.s_7f001bd423'));
   } catch (e) {
-    showToast(copyText('app.interface.d_7eb3bc044c', { v0: ((e && e.error) || e) }), 3200);
+    const key = mediaRelocationErrorKey(e);
+    const message = key ? copyText(key) : (e?.error_key ? e.error : copyText('app.interface.d_7eb3bc044c', { v0: e?.error || e }));
+    showToast(message, 3200);
   } finally {
     if (save) save.disabled = false;
   }
@@ -19484,8 +19538,8 @@ async function saveEditedAlbum() {
 function renderAlbumPickerModal() {
   return `<div class="modal-overlay library-editor-modal" id="album-picker-modal" role="presentation">
   <div class="modal library-editor-card album-picker-modal" role="dialog" aria-modal="true" aria-labelledby="album-picker-title">
-    <div class="modal-title" id="album-picker-title">${icons.album} ${escapeHTML(copyText('app.interface.runtime.chooseAlbum'))}</div>
-    <p class="modal-copy album-picker-description">${escapeHTML(copyText('app.interface.runtime.albumPickerCopy'))}</p>
+    <div class="modal-title" id="album-picker-title">${icons.album} <span></span></div>
+    <p class="modal-copy album-picker-description"></p>
     <div class="album-picker-grid-viewport">
       <div class="album-picker-grid" id="album-picker-grid"></div>
     </div>
@@ -19500,10 +19554,13 @@ function renderAlbumPickerModal() {
 
 let _pickerPhotoIds = null;
 let _pickerSelected = null;
+let albumPickerRequest = 0;
 
-async function openAlbumPickerModal(photoIds) {
+async function openAlbumPickerModal(photoIds, { move = false } = {}) {
   if (!canWriteMedia()) return forbidVisitorAction();
 	// photoIds: null=用已选集合, 数组=指定媒体
+  const request = ++albumPickerRequest;
+  const library = activeLibraryIdentity(state.serverSettings);
   _pickerPhotoIds = photoIds;
   _pickerSelected = null;
   const modal = $('#album-picker-modal');
@@ -19520,20 +19577,31 @@ async function openAlbumPickerModal(photoIds) {
   // 无论后续加载结果如何，都先绑定好按钮，避免“无相册时只能刷新”的死状态。
   cancelBtn.disabled = false;
   cancelBtn.onclick = () => modal.classList.remove('open');
-  confirmBtn.disabled = false;
-  setConfirmLabel(copyText('app.interface.commonAdd'));
-  confirmBtn.onclick = confirmAlbumPicker;
+  confirmBtn.disabled = true;
+  setConfirmLabel(copyText(move ? 'app.interface.runtime.folderMoveConfirm' : 'app.interface.commonAdd'));
+  $('#album-picker-title > span').textContent = copyText(move ? 'app.interface.runtime.moveToFolder' : 'app.interface.runtime.chooseAlbum');
+  $('.album-picker-description', modal).textContent = copyText(move ? 'app.interface.runtime.folderMoveCopy' : 'app.interface.runtime.albumPickerCopy');
+  confirmBtn.onclick = () => confirmAlbumPicker({ move, request, library });
 
   const grid = $('#album-picker-grid');
+  grid.inert = false;
   grid.innerHTML = `<div class="album-picker-state">${copyText('app.interface.commonLoading')}</div>`;
 
   try {
 		const albums = await api.get('/api/media/albums');
-    const userAlbums = (albums || []).filter(album => !isFolderAlbum(album) && String(album.source_kind || '').trim() !== 'smart');
-    if (!userAlbums.length) {
+    if (request !== albumPickerRequest || library !== activeLibraryIdentity(state.serverSettings) || !modal.classList.contains('open')) return;
+    let destinations;
+    if (move) {
+      const root = (albums || []).find(isRootFolderAlbum) || { id: 0, name: '根目录', source_kind: 'folder' };
+      destinations = [root, ...(albums || []).filter(a => isFolderAlbum(a) && !isRootFolderAlbum(a)).sort(compareAlbumsByPath)];
+    } else {
+      destinations = (albums || []).filter(a => !isFolderAlbum(a) && String(a.source_kind || '').trim() !== 'smart');
+    }
+    if (!destinations.length) {
       grid.innerHTML = `<div class="album-picker-state">${escapeHTML(copyText('app.interface.runtime.noUserAlbums'))}</div>`;
       $('#album-picker-hint').textContent = copyText('app.interface.s_6e4ceff142');
       setConfirmLabel(copyText('app.interface.s_6cd8e9d15d'));
+      confirmBtn.disabled = false;
       confirmBtn.onclick = () => {
         modal.classList.remove('open');
         openCreateAlbumModal(() => openAlbumPickerModal(_pickerPhotoIds));
@@ -19541,7 +19609,7 @@ async function openAlbumPickerModal(photoIds) {
       return;
     }
     grid.innerHTML = '';
-    userAlbums.forEach(a => {
+    destinations.forEach(a => {
       const item = makeAlbumCard(a, { picker: true });
       const selectAlbum = () => {
         $$('.album-card-picker.is-selected', grid).forEach(selected => {
@@ -19551,6 +19619,7 @@ async function openAlbumPickerModal(photoIds) {
         item.classList.add('is-selected');
         item.setAttribute('aria-pressed', 'true');
         _pickerSelected = a;
+        confirmBtn.disabled = false;
       };
       item.addEventListener('click', selectAlbum);
       item.addEventListener('keydown', event => {
@@ -19560,16 +19629,20 @@ async function openAlbumPickerModal(photoIds) {
       });
       grid.appendChild(item);
     });
-  } catch(e) { grid.innerHTML = `<div class="album-picker-state error">${escapeHTML(copyText('app.interface.runtime.loadFailed'))}</div>`; }
-
+  } catch (error) {
+    if (request !== albumPickerRequest || library !== activeLibraryIdentity(state.serverSettings)) return;
+    grid.innerHTML = `<div class="album-picker-state error">${escapeHTML(copyText('app.interface.runtime.loadFailed'))}</div>`;
+  }
 }
 
-async function confirmAlbumPicker() {
+async function confirmAlbumPicker({ move, request, library }) {
   if (!canWriteMedia()) return forbidVisitorAction();
+  if (request !== albumPickerRequest || library !== activeLibraryIdentity(state.serverSettings)) return;
   if (!_pickerSelected) { $('#album-picker-hint').textContent = copyText('app.interface.s_56995c3fd8'); return; }
 	const album = _pickerSelected;
 	const ids = _pickerPhotoIds || [...state.selected];
 	if (!ids.length) { $('#album-picker-hint').textContent = copyText('app.interface.s_82e3493ff6'); return; }
+  if (move) return moveMediaFromPicker(album, ids, request, library);
 
 	$('#album-picker-confirm').disabled = true;
 	const { ok, fail } = await addMediaIDsToAlbum(album, ids);
@@ -19577,6 +19650,75 @@ async function confirmAlbumPicker() {
   $('#album-picker-modal').classList.remove('open');
 	showToast(copyText('app.interface.runtime.addAlbumResult', { ok, album: album.name, failure: fail ? copyText('app.interface.runtime.addAlbumFailure', { count: fail }) : '' }));
   if (_pickerPhotoIds === null) clearSelection();
+}
+
+function mediaRelocationErrorKey(error) {
+  const keys = {
+    destination_conflict: 'folderMoveConflict',
+    invalid_folder: 'folderMoveInvalid',
+    media_missing: 'folderMoveMissing',
+    library_busy: 'folderMoveBusy',
+  };
+  return keys[error?.code] ? `app.interface.runtime.${keys[error.code]}` : '';
+}
+
+async function moveMediaFromPicker(album, ids, request, library) {
+  const confirm = $('#album-picker-confirm');
+  const cancel = $('#album-picker-cancel');
+  if (confirm.disabled) return;
+  confirm.disabled = cancel.disabled = true;
+  const grid = $('#album-picker-grid');
+  grid.inert = true;
+  const hint = $('#album-picker-hint');
+  hint.textContent = '';
+  let result;
+  try {
+    result = await api.post('/api/media/move', {
+      album_id: isRootFolderAlbum(album) ? 0 : Number(album.id),
+      media_ids: [...new Set(ids.map(Number))],
+    });
+  } catch (error) {
+    if (request === albumPickerRequest && library === activeLibraryIdentity(state.serverSettings)) {
+      hint.textContent = copyText(mediaRelocationErrorKey(error) || 'app.interface.runtime.folderMoveFailed');
+    }
+    return;
+  } finally {
+    if (request === albumPickerRequest) {
+      confirm.disabled = cancel.disabled = false;
+      grid.inert = false;
+    }
+  }
+  if (library !== activeLibraryIdentity(state.serverSettings)) return;
+  if (request === albumPickerRequest) $('#album-picker-modal').classList.remove('open');
+  const moved = new Set(result.moved_ids || []);
+  if (!moved.size) {
+    showToast(copyText('app.interface.runtime.folderMoveUnchanged'));
+    return;
+  }
+
+  clearSelection();
+  invalidateAlbumListState();
+  state.searchAlbumCache = null;
+  albumContentRevision++;
+  state.albumLoading = state.albumLoadingBefore = false;
+  state.albumDetailLoadedKey = '';
+  if (state.view === 'album-detail') {
+    const active = state.currentAlbum;
+    const current = state.lightboxPhotos[state.lightboxIndex];
+    if (isFolderAlbum(active) && moved.has(Number(current?.id)) && $('#lightbox')?.classList.contains('open')) closeLightbox();
+    const updated = await ensureAlbumsLoaded().catch(() => null);
+    if (library !== activeLibraryIdentity(state.serverSettings)) return;
+    if (state.view === 'album-detail' && state.currentAlbum === active) {
+      state.currentAlbum = updated?.find(a => Number(a.id) === Number(active?.id)) || active;
+      renderAlbumDetail();
+    }
+  } else if (state.view === 'albums') {
+    renderAlbums();
+  }
+  showToast(copyText(
+    result.sync_failed ? 'app.interface.runtime.moveLibrarySyncFailed' : 'app.interface.runtime.folderMoveDone',
+    { count: moved.size, folder: albumDisplayTitle(album) },
+  ));
 }
 
 // ── 分享模态框 ────────────────────────────────────────

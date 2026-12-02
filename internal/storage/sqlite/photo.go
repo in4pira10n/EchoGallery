@@ -458,10 +458,16 @@ func (s *DB) UpdatePhotoSourceMedia(id int64, userID int64, sourceRelPath string
 
 // UpdatePhotoMediaPath 更新媒体文件路径与显示名称。
 func (s *DB) UpdatePhotoMediaPath(id int64, userID int64, sourceRelPath string, storageRelPath string, originalName string, size int64, sourceModUnix int64) error {
-	result, err := s.db.Exec(`
+	return updatePhotoMediaPath(s.db, id, userID, sourceRelPath, storageRelPath, originalName, size, sourceModUnix)
+}
+
+func updatePhotoMediaPath(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, id int64, userID int64, sourceRelPath string, storageRelPath string, originalName string, size int64, sourceModUnix int64) error {
+	result, err := db.Exec(`
 		UPDATE photos
 		SET source_rel_path = ?, storage_rel_path = ?, original_name = ?, size = ?, source_mod_unix = ?
-		WHERE id = ? AND uploaded_by = ?`,
+		WHERE id = ? AND uploaded_by = ? AND deleted_at IS NULL`,
 		sourceRelPath, storageRelPath, originalName, size, sourceModUnix, id, userID,
 	)
 	if err != nil {

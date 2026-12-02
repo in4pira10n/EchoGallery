@@ -130,36 +130,41 @@ func PositionWebVTTCues(data []byte, bottom int) []byte {
 }
 
 func ExternalSRTPath(videoPath string) string {
-	ext := filepath.Ext(videoPath)
-	base := strings.TrimSuffix(videoPath, ext)
-	for _, candidateExt := range []string{".srt", ".SRT"} {
-		candidate := base + candidateExt
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-			return candidate
-		}
+	path, _ := MatchExternalSRT(videoPath, os.ReadDir)
+	if path != "" {
+		return path
 	}
-	if matched := findExternalSRTByNormalizedBase(filepath.Dir(videoPath), filepath.Base(base)); matched != "" {
-		return matched
-	}
-	return base + ".srt"
+	return strings.TrimSuffix(videoPath, filepath.Ext(videoPath)) + ".srt"
 }
 
-func findExternalSRTByNormalizedBase(dir, videoBase string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
+// MatchExternalSRT uses the playback matching order. Batch callers can reuse
+// directory entries by supplying a cached readDir function.
+func MatchExternalSRT(videoPath string, readDir func(string) ([]os.DirEntry, error)) (string, error) {
+	base := strings.TrimSuffix(videoPath, filepath.Ext(videoPath))
+	for _, ext := range []string{".srt", ".SRT"} {
+		path := base + ext
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, nil
+		} else if err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
 	}
-	target := normalizeFilename(videoBase)
+	dir := filepath.Dir(videoPath)
+	entries, err := readDir(dir)
+	if err != nil {
+		return "", err
+	}
+	target := normalizeFilename(filepath.Base(base))
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".srt") {
 			continue
 		}
 		candidateBase := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 		if normalizeFilename(candidateBase) == target {
-			return filepath.Join(dir, entry.Name())
+			return filepath.Join(dir, entry.Name()), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func normalizeFilename(value string) string {

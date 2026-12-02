@@ -461,6 +461,10 @@ func (m *mockRepo) UpdatePhotoSourceMedia(id int64, userID int64, sourceRelPath 
 	return nil
 }
 
+func (m *mockRepo) MovePhotosToFolder(userID, albumID int64, photos []storage.Photo, affectedPaths map[string]bool) error {
+	panic("use SQLite to test moves")
+}
+
 func (m *mockRepo) UpdatePhotoMediaPath(id int64, userID int64, sourceRelPath string, storageRelPath string, originalName string, size int64, sourceModUnix int64) error {
 	p, ok := m.photos[id]
 	if !ok || p.UploadedBy != userID {

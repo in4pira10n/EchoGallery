@@ -5,8 +5,7 @@
     image: 'media-image.svg',
     date: 'info-date.svg',
     dimensions: 'info-dimensions.svg',
-    fileSize: 'info-file-size.svg',
-    mime: 'info-mime.svg',
+    fileSize: 'info-size.svg',
     fit: 'fit.svg',
     prev: 'prev.svg',
     next: 'next.svg',
@@ -64,6 +63,19 @@
     const characters = ['"', '*', ':', '<', '>', '?', '\\', '|', ' ', '.'];
     return String(value == null ? '' : value).replace(/[\uf020-\uf029]/g,
       character => characters[character.charCodeAt(0) - 0xf020]);
+  }
+
+  function mediaFormatLabel(filename, mimeType) {
+    const extension = String(filename || '').match(/\.([a-z0-9]+)$/i)?.[1];
+    if (extension) return extension.toUpperCase();
+    const subtype = String(mimeType || '').split(';')[0].split('/')[1]?.trim().toLowerCase();
+    if (subtype === 'quicktime') return 'MOV';
+    return subtype && subtype !== 'octet-stream' ? subtype.replace(/^x-/, '').toUpperCase() : '';
+  }
+
+  function isUIToggleShortcut(event) {
+    return !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+      && event.key.toLowerCase() === 'h';
   }
 
   function addPanguSpacing(text) {
@@ -180,12 +192,12 @@
     <div class="lightbox-media-frame" id="lb-frame">
       <img class="lightbox-img${isShare ? ' hidden' : ''}" id="lb-img" src="" alt="" draggable="false"${imgStyle}>
       <video class="lightbox-video hidden" id="lb-video" ${isShare ? 'controls ' : ''}playsinline preload="metadata"></video>
-      <div class="lightbox-swipe-strip" id="lb-swipe-strip" aria-hidden="true">
-        <div class="lightbox-swipe-divider" aria-hidden="true"></div>
-        <img class="lightbox-swipe-preview" id="lb-swipe-prev" alt="" draggable="false">
-        <img class="lightbox-swipe-preview" id="lb-swipe-current" alt="" draggable="false">
-        <img class="lightbox-swipe-preview" id="lb-swipe-next" alt="" draggable="false">
-      </div>
+    </div>
+    <div class="lightbox-swipe-strip" id="lb-swipe-strip" aria-hidden="true">
+      <div class="lightbox-swipe-divider" aria-hidden="true"></div>
+      <img class="lightbox-swipe-preview" id="lb-swipe-prev" alt="" draggable="false">
+      <img class="lightbox-swipe-preview" id="lb-swipe-current" alt="" draggable="false">
+      <img class="lightbox-swipe-preview" id="lb-swipe-next" alt="" draggable="false">
     </div>
     <div class="lightbox-video-progress hidden" id="lb-video-progress" aria-hidden="true">
       <button class="lb-desktop-playback-toggle" id="lb-desktop-playback-toggle" type="button" title="${copyText('playVideo')}" aria-label="${copyText('playVideo')}" aria-pressed="false">
@@ -396,8 +408,7 @@
       }
       byID('lb-title').textContent = displayFilename(name);
       byID('lb-info').innerHTML = renderInfoItems([
-        [isVideo ? icons.video : icons.image, copyText('type'), isVideo ? copyText('video') : copyText('image')],
-        [icons.mime, 'MIME', item.mime_type || item.target_mime_type || ''],
+        [isVideo ? icons.video : icons.image, copyText('format'), mediaFormatLabel(name, item.mime_type || item.target_mime_type)],
         [icons.date, copyText('takenAt'), formatMediaDateTime(item.taken_at || item.created_at)],
         [icons.dimensions, copyText('dimensions'), item.width && item.height ? `${item.width} × ${item.height}` : ''],
         [icons.dimensions, copyText('aspectRatio'), isVideo ? '' : aspectRatioLabel(item.width, item.height)],
@@ -410,6 +421,7 @@
     }
 
     function renderAlbum(items) {
+      byID('lightbox')?.classList.remove('ui-hidden-by-shortcut');
       albumMode = true;
       currentItems = items || [];
       ['lb-download', 'lb-prev', 'lb-next', 'lb-img', 'lb-video'].forEach(id => byID(id)?.classList.add('hidden'));
@@ -493,6 +505,11 @@
           return;
         }
         if (!currentItems.length || byID('share-grid')) return;
+        if (isUIToggleShortcut(event) && !event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+          event.preventDefault();
+          if (!event.repeat) byID('lightbox').classList.toggle('ui-hidden-by-shortcut');
+          return;
+        }
         if (event.key === 'ArrowLeft') showItem(currentIndex - 1);
         if (event.key === 'ArrowRight') showItem(currentIndex + 1);
       });
@@ -574,6 +591,8 @@
 
   window.EchoGalleryLightbox = {
     displayFilename,
+    mediaFormatLabel,
+    isUIToggleShortcut,
     renderShell,
     createShareController,
     loadIcons,

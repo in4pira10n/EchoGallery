@@ -685,7 +685,15 @@ func (s *DB) UpdateAlbum(album *storage.Album) error {
 
 // RefreshFolderAlbumCovers 刷新文件夹相册封面，避免每次查询相册列表时递归计算。
 func (s *DB) RefreshFolderAlbumCovers(userID int64) error {
-	_, err := s.db.Exec(`
+	return refreshFolderAlbumCovers(s.db, userID, nil)
+}
+
+const folderAlbumPathSQL = "(CASE WHEN a.source_rel_path <> '' THEN a.source_rel_path WHEN trim(a.name) = '根目录' THEN '' ELSE trim(a.name) END)"
+
+func refreshFolderAlbumCovers(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, userID int64, affectedPaths map[string]bool) error {
+	query := `
 		UPDATE albums AS a
 		SET cover_photo_id = COALESCE(
 			(SELECT ph.id FROM photos ph
@@ -693,20 +701,93 @@ func (s *DB) RefreshFolderAlbumCovers(userID int64) error {
 			 WHERE ap.album_id = a.id AND ph.deleted_at IS NULL
 			 ORDER BY ph.taken_at DESC, ph.id DESC LIMIT 1),
 			(SELECT ph.id FROM photos ph
-			 WHERE (a.source_rel_path = '' AND trim(a.name) = '根目录' AND instr(ph.source_rel_path, '/') = 0)
-			   OR ((CASE WHEN a.source_rel_path <> '' THEN a.source_rel_path ELSE trim(a.name) END) <> ''
-			   AND ph.uploaded_by = a.created_by
-			   AND ph.deleted_at IS NULL
-			   AND substr(ph.source_rel_path, 1, length(CASE WHEN a.source_rel_path <> '' THEN a.source_rel_path ELSE trim(a.name) END) + 1) = (CASE WHEN a.source_rel_path <> '' THEN a.source_rel_path ELSE trim(a.name) END) || '/'
-			   )
+			 WHERE ph.uploaded_by = a.created_by AND ph.deleted_at IS NULL
+			   AND ((` + folderAlbumPathSQL + ` = '' AND instr(ph.source_rel_path, '/') = 0)
+			     OR (` + folderAlbumPathSQL + ` <> ''
+			         AND ph.source_rel_path >= ` + folderAlbumPathSQL + ` || '/'
+			         AND ph.source_rel_path < ` + folderAlbumPathSQL + ` || '0'))
 			 ORDER BY ph.taken_at DESC, ph.id DESC LIMIT 1)
 		)
 		WHERE a.created_by = ? AND a.deleted_at IS NULL
-		  AND (a.source_kind = 'folder' OR (a.source_kind = '' AND a.description = '自动从文件夹导入'))`, userID)
+		  AND (a.source_kind = 'folder' OR (a.source_kind = '' AND a.description = '自动从文件夹导入'))`
+	args := []any{userID}
+	if affectedPaths != nil {
+		paths, err := json.Marshal(affectedPaths)
+		if err != nil {
+			return err
+		}
+		query += " AND " + folderAlbumPathSQL + " IN (SELECT key FROM json_each(?))"
+		args = append(args, string(paths))
+	}
+	_, err := db.Exec(query, args...)
 	if err != nil {
 		return fmt.Errorf("刷新文件夹相册封面失败: %w", err)
 	}
 	return nil
+}
+
+// MovePhotosToFolder keeps user album links and replaces only the folder links.
+func (s *DB) MovePhotosToFolder(userID, albumID int64, photos []storage.Photo, affectedPaths map[string]bool) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if albumID == 0 {
+		err = tx.QueryRow(`
+			SELECT id FROM albums a WHERE created_by = ? AND deleted_at IS NULL
+			  AND (source_kind = 'folder' OR (source_kind = '' AND description = '自动从文件夹导入'))
+			  AND trim(name) = '根目录' AND source_rel_path = '' ORDER BY id LIMIT 1
+		`, userID).Scan(&albumID)
+		if err == sql.ErrNoRows {
+			result, insertErr := tx.Exec(`
+				INSERT INTO albums (name, description, source_kind, created_by, created_at)
+				VALUES ('根目录', ?, 'folder', ?, ?)
+			`, legacyFolderAlbumDescription, userID, time.Now())
+			if insertErr != nil {
+				return insertErr
+			}
+			albumID, err = result.LastInsertId()
+		}
+	} else {
+		err = tx.QueryRow(`
+			SELECT id FROM albums WHERE id = ? AND created_by = ? AND deleted_at IS NULL
+			  AND (source_kind = 'folder' OR (source_kind = '' AND description = '自动从文件夹导入'))
+		`, albumID, userID).Scan(&albumID)
+	}
+	if err != nil {
+		return err
+	}
+	addedAt := time.Now()
+	for _, photo := range photos {
+		var occupied bool
+		err := tx.QueryRow(`
+			SELECT EXISTS(SELECT 1 FROM photos WHERE uploaded_by = ? AND source_rel_path = ? AND id <> ?)
+		`, userID, photo.SourceRelPath, photo.ID).Scan(&occupied)
+		if err != nil {
+			return err
+		}
+		if occupied {
+			return storage.ErrMediaPathConflict
+		}
+		if err := updatePhotoMediaPath(tx, photo.ID, userID, photo.SourceRelPath, photo.StorageRelPath, photo.OriginalName, photo.Size, photo.SourceModUnix); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			DELETE FROM album_photos WHERE photo_id = ? AND album_id IN (
+				SELECT id FROM albums WHERE created_by = ? AND deleted_at IS NULL
+				  AND (source_kind = 'folder' OR (source_kind = '' AND description = '自动从文件夹导入'))
+			)`, photo.ID, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO album_photos (album_id, photo_id, added_at) VALUES (?, ?, ?)", albumID, photo.ID, addedAt); err != nil {
+			return err
+		}
+	}
+	if err := refreshFolderAlbumCovers(tx, userID, affectedPaths); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DeleteAlbum 删除相册（级联删除 album_photos 关联，不删除图片本身）

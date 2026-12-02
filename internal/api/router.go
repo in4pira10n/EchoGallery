@@ -469,6 +469,7 @@ func NewRouterWithStaticWithLifecycleAndBuild(cfg *config.Config, staticFS fs.FS
 		media.POST("/:id/playback-cache", writableRequired, handleBuildBrowserPlaybackCache(cfg, registrar))
 		media.DELETE("/:id/playback-cache", writableRequired, handleDeleteMediaPlaybackCache(cfg, registrar))
 		media.PATCH("/:id/rename", writableRequired, handleRenameMedia(cfg, registrar))
+		media.POST("/move", writableRequired, handleMoveMediaToFolder(cfg, registrar))
 		media.GET("/:id", handleGetMedia(cfg, registrar))
 		media.GET("/:id/download", handleDownloadMedia(cfg, registrar))
 		media.POST("/:id/play", adminRequired, handlePlayMediaWithSystemPlayer(cfg, registrar))

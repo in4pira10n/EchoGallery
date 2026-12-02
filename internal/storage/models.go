@@ -1,6 +1,11 @@
 package storage
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+var ErrMediaPathConflict = errors.New("destination media record already exists")
 
 // Photo 图片模型
 type Photo struct {
