@@ -113,11 +113,15 @@ func makeRandomSortKey(photo *storage.Photo) int64 {
 // scanPhoto isolates conversion failures to one media row. Scan raw values first
 // so a malformed field cannot hide later fields needed to advance the cursor.
 func scanPhoto(row interface{ Scan(...interface{}) error }) (*storage.Photo, error) {
-	return scanPhotoRecord(row, nil)
+	return scanPhotoRecord(row)
 }
 
 func scanPhotoWithExtraInt64(row interface{ Scan(...interface{}) error }, extra *int64) (*storage.Photo, error) {
-	return scanPhotoRecord(row, extra)
+	photo, err := scanPhotoRecord(row, extra)
+	if photo != nil {
+		photo.RandomSortKey = *extra
+	}
+	return photo, err
 }
 
 type invalidMediaRowError struct {
@@ -178,7 +182,7 @@ func scanMediaColumn(dest any, value any) error {
 	return nil
 }
 
-func scanPhotoRecord(row interface{ Scan(...interface{}) error }, extra *int64) (*storage.Photo, error) {
+func scanPhotoRecord(row interface{ Scan(...interface{}) error }, extra ...any) (*storage.Photo, error) {
 	var p storage.Photo
 	var takenAt, uploadedAt, deletedAt flexibleSQLiteTime
 	var deletedBy sql.NullInt64
@@ -188,9 +192,7 @@ func scanPhotoRecord(row interface{ Scan(...interface{}) error }, extra *int64) 
 		&p.Size, &p.Width, &p.Height, &p.DurationMS, &p.StorageRelPath, &p.SourceRelPath, &exifJSON, &p.IsFavorite, &p.IsSuperFavorite,
 		&takenAt, &uploadedAt, &p.UploadedBy, &deletedAt, &deletedBy,
 	}
-	if extra != nil {
-		dest = append(dest, extra)
-	}
+	dest = append(dest, extra...)
 	raw := make([]any, len(dest))
 	args := make([]any, len(dest))
 	for i := range raw {
@@ -226,9 +228,6 @@ func scanPhotoRecord(row interface{ Scan(...interface{}) error }, extra *int64) 
 	}
 	if deletedBy.Valid {
 		p.DeletedBy = &deletedBy.Int64
-	}
-	if extra != nil {
-		p.RandomSortKey = *extra
 	}
 	applyPhotoEXIFJSON(&p, exifJSON)
 	if conversionErr != nil {
@@ -1327,6 +1326,9 @@ func (s *DB) ListTrashedPhotos(params storage.ListPhotosParams) (*storage.PhotoP
 
 // ListFavoritePhotos 查询个人收藏
 func (s *DB) ListFavoritePhotos(params storage.ListPhotosParams) (*storage.PhotoPage, error) {
+	if params.Sort != "" {
+		return s.listSortedFavorites(params)
+	}
 	limit := params.Limit
 	if limit <= 0 {
 		limit = 30
@@ -1430,6 +1432,10 @@ func readPastInvalidMediaIDs(target *storage.Photo, fetch func(*storage.Photo) (
 // collectMediaPage keeps continuation based on rows consumed, including skipped
 // rows. The lookahead row is not consumed, so it is retried on the next page.
 func collectMediaPage(rows *sql.Rows, limit int, cursorFor func(*storage.Photo) string) (*storage.PhotoPage, error) {
+	return collectMediaPageWithScanner(rows, limit, scanPhoto, cursorFor)
+}
+
+func collectMediaPageWithScanner(rows *sql.Rows, limit int, scan func(interface{ Scan(...interface{}) error }) (*storage.Photo, error), cursorFor func(*storage.Photo) string) (*storage.PhotoPage, error) {
 	defer rows.Close()
 	page := &storage.PhotoPage{Photos: make([]*storage.Photo, 0, limit)}
 	var boundary *storage.Photo
@@ -1438,7 +1444,7 @@ func collectMediaPage(rows *sql.Rows, limit int, cursorFor func(*storage.Photo) 
 			page.HasMore = true
 			break
 		}
-		photo, err := scanPhoto(rows)
+		photo, err := scan(rows)
 		if err != nil && !skipInvalidMediaRow(err) {
 			return nil, err
 		}
@@ -1553,8 +1559,9 @@ func (s *DB) SetPhotoFavorite(id int64, userID int64, favorite bool, superFavori
 	}
 	result, err := s.db.Exec(`
 		UPDATE photos
-		SET is_favorite = ?, is_super_favorite = ?
-		WHERE id = ? AND uploaded_by = ? AND deleted_at IS NULL`, value, superValue, id, userID)
+		SET is_favorite = ?, is_super_favorite = ?,
+		    favorited_at = CASE WHEN ? = 0 THEN 0 WHEN is_favorite = 0 THEN ? ELSE favorited_at END
+		WHERE id = ? AND uploaded_by = ? AND deleted_at IS NULL`, value, superValue, value, time.Now().UnixMilli(), id, userID)
 	if err != nil {
 		return fmt.Errorf("更新收藏状态失败: %w", err)
 	}

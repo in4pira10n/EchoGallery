@@ -20,6 +20,7 @@ func (s *DB) reconcilePortableMedia() error {
             deleted_by = COALESCE(deleted_by, (SELECT p.deleted_by FROM photos p JOIN portable_duplicates d ON p.id=d.old_id WHERE d.keep_id=photos.id AND p.deleted_at IS NOT NULL LIMIT 1)),
             deleted_group_id = CASE WHEN deleted_group_id <> '' THEN deleted_group_id ELSE COALESCE((SELECT p.deleted_group_id FROM photos p JOIN portable_duplicates d ON p.id=d.old_id WHERE d.keep_id=photos.id AND p.deleted_group_id <> '' LIMIT 1),'') END,
             is_favorite = MAX(is_favorite, COALESCE((SELECT MAX(p.is_favorite) FROM photos p JOIN portable_duplicates d ON p.id=d.old_id WHERE d.keep_id=photos.id),0)),
+            favorited_at = MAX(favorited_at, COALESCE((SELECT MAX(p.favorited_at) FROM photos p JOIN portable_duplicates d ON p.id=d.old_id WHERE d.keep_id=photos.id),0)),
             is_super_favorite = MAX(is_super_favorite, COALESCE((SELECT MAX(p.is_super_favorite) FROM photos p JOIN portable_duplicates d ON p.id=d.old_id WHERE d.keep_id=photos.id),0))
             WHERE id IN (SELECT keep_id FROM portable_duplicates)`,
 		`INSERT OR IGNORE INTO album_photos(album_id, photo_id, added_at)

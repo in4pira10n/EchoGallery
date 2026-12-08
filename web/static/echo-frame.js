@@ -666,7 +666,7 @@ async function echoFrameFavorite(frame) {
     applyFavoriteStateToPhoto(photo, favorite, false);
     const known = findKnownPhotoByID(photo.id);
     if (known) applyFavoriteStateToPhoto(known, favorite, false);
-    syncFavoritePhotoList(photo.id, favorite, false, known || photo);
+    refreshFavoritesAfterChange();
     updateFavoriteButtonsInDOM(photo.id, favorite, false);
     showToast(favorite ? echoFrameText('addedFavorite') : echoFrameText('removedFavorite'));
   } catch (_) { if (echoFrameAlive(frame)) showToast(echoFrameText('favoriteUpdateFailed')); }

@@ -215,6 +215,7 @@ type ListPhotosParams struct {
 	OnlyFavorite bool   // true 时仅查询个人收藏
 	SkipTotal    bool   // true 时跳过 COUNT(*)，用于后续分页降低大库滚动成本
 	MediaKind    string // image / video，空表示全部
+	Sort         string // favorites: media_time / favorite_time / size / name
 }
 
 type LocateTimelineParams struct {

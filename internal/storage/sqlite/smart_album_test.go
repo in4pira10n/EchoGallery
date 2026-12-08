@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -176,5 +177,50 @@ func TestSmartAlbumAnyModeAndFilenameOperators(t *testing.T) {
 	}
 	if len(page.Photos) != 2 {
 		t.Fatalf("any-mode rules should return the matching prefix and long video, got %d", len(page.Photos))
+	}
+}
+
+func TestDuplicateSmartAlbumMaterializesOnlyCurrentOwnedMatches(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Now().UTC()
+	add := func(owner int64, i int, name string) *storage.Photo {
+		t.Helper()
+		photo := makePhoto(owner, now.Add(time.Duration(i)*time.Second))
+		photo.OriginalName = name
+		if err := db.SavePhoto(photo); err != nil {
+			t.Fatal(err)
+		}
+		return photo
+	}
+	source := &storage.Album{
+		Name: "smart", SourceKind: "smart", SmartMatchMode: "all", CreatedBy: 7, CreatedAt: now,
+		SmartRules: []storage.SmartAlbumRule{{Field: "filename", Operator: "starts_with", Value: "match"}},
+	}
+	if err := db.CreateAlbum(source); err != nil {
+		t.Fatal(err)
+	}
+	match := add(7, 0, "match.png")
+	deleted := add(7, 1, "match deleted.png")
+	add(8, 2, "match foreign.png")
+	add(7, 3, "other.png")
+	if err := db.SoftDeletePhoto(deleted.ID, 7, 7); err != nil {
+		t.Fatal(err)
+	}
+	foreignCopy := &storage.Album{Name: "foreign", CreatedBy: 8, CreatedAt: now}
+	if err := db.DuplicateSmartAlbum(context.Background(), source.ID, foreignCopy); err == nil {
+		t.Fatal("copied an album owned by another user")
+	}
+	duplicate := &storage.Album{Name: "copy", CreatedBy: 7, CreatedAt: now}
+	if err := db.DuplicateSmartAlbum(context.Background(), source.ID, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	add(7, 4, "match added later.png")
+	album, err := db.GetAlbumByID(duplicate.ID, 7)
+	if err != nil || album.SourceKind != "" || len(album.SmartRules) != 0 || album.PhotoCount != 1 {
+		t.Fatalf("duplicate album=%+v err=%v", album, err)
+	}
+	page, err := db.ListAlbumPhotos(storage.ListAlbumPhotosParams{AlbumID: duplicate.ID, UserID: 7})
+	if err != nil || len(page.Photos) != 1 || page.Photos[0].ID != match.ID {
+		t.Fatalf("duplicate page=%+v err=%v", page, err)
 	}
 }

@@ -320,6 +320,28 @@ func (s *PhotoService) CreateAlbum(name, description string, userID int64) (*sto
 	return album, nil
 }
 
+func (s *PhotoService) DuplicateSmartAlbum(ctx context.Context, id int64, name, description string, userID int64) (*storage.Album, error) {
+	name = strings.TrimSpace(name)
+	description = strings.TrimSpace(description)
+	if id <= 0 || name == "" || len([]rune(name)) > 50 || len([]rune(description)) > 2000 {
+		return nil, fmt.Errorf("相册参数无效")
+	}
+	duplicator, ok := s.repo.(interface {
+		DuplicateSmartAlbum(ctx context.Context, id int64, album *storage.Album) error
+	})
+	if !ok {
+		return nil, fmt.Errorf("当前数据库不支持复制智能相册")
+	}
+	album := &storage.Album{Name: name, Description: description, CreatedBy: userID, CreatedAt: time.Now()}
+	if err := duplicator.DuplicateSmartAlbum(ctx, id, album); err != nil {
+		return nil, err
+	}
+	if err := s.scheduleAlbumDatabaseSync(); err != nil {
+		return nil, fmt.Errorf("保存相册到资源库数据库失败: %w", err)
+	}
+	return album, nil
+}
+
 // CreateSmartAlbum persists a dynamic album definition without materializing its media membership.
 func (s *PhotoService) CreateSmartAlbum(name, description, matchMode string, rules []storage.SmartAlbumRule, userID int64) (*storage.Album, error) {
 	name = strings.TrimSpace(name)

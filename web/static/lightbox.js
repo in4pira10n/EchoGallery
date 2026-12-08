@@ -157,7 +157,7 @@
     return `<div class="${rootClass}" id="lightbox" tabindex="-1"${rootStyle}>
   <div class="${headerClass}" id="lightbox-header">
     <div class="lightbox-header-main">
-      <button class="${closeClass}" id="lb-close" title="${copyText('back')}" aria-label="${copyText('back')}">${icons.back || ''}</button>
+      <button class="${closeClass}" id="lb-close" title="${copyText('back')}" aria-label="${copyText('back')}">${(!isShare && icons.backLeftCorner) || icons.back || ''}</button>
       <span class="lb-title" id="lb-title"></span>
     </div>
     <div class="lightbox-header-controls">

@@ -41,7 +41,7 @@ function menuContext(hostname, admin = true) {
   for (const name of [
     'canRevealInFileManager', 'revealInFinder', 'revealAlbumInFinder',
     'compactContextMenuItems', 'filterPhotoContextMenuItemsForDevice', 'mobileSelectionMenuItem',
-    'showTrashContextMenu', 'isRootFolderAlbum', 'albumContextMenuItems',
+    'showTrashContextMenu', 'isFolderAlbum', 'normalizeAlbumPath', 'isRootFolderAlbum', 'albumContextMenuItems',
   ]) {
     const match = source.match(new RegExp('^(?:async )?function ' + name + '\\([^]*?^}', 'm'));
     assert.ok(match, 'missing function: ' + name);

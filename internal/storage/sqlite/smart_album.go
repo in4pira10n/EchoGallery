@@ -1,6 +1,8 @@
 package sqlite
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -104,5 +106,62 @@ func (s *DB) refreshSmartAlbumStats(album *storage.Album) error {
 	}
 	album.PhotoCount = count
 	album.CoverUUID = coverUUID
+	return nil
+}
+
+// DuplicateSmartAlbum takes a snapshot of the current matches as personal album links.
+func (s *DB) DuplicateSmartAlbum(ctx context.Context, id int64, album *storage.Album) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var mode, rulesJSON string
+	err = tx.QueryRowContext(ctx, `
+		SELECT smart_match_mode, smart_rules_json FROM albums
+		WHERE id = ? AND created_by = ? AND source_kind = 'smart' AND deleted_at IS NULL`,
+		id, album.CreatedBy,
+	).Scan(&mode, &rulesJSON)
+	if err != nil {
+		return fmt.Errorf("读取源智能相册失败: %w", err)
+	}
+	var rules []storage.SmartAlbumRule
+	if err := json.Unmarshal([]byte(rulesJSON), &rules); err != nil {
+		return err
+	}
+	predicate, ruleArgs, err := smartAlbumPredicate("p", mode, rules)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO albums (name, description, created_by, created_at) VALUES (?, ?, ?, ?)`,
+		album.Name, album.Description, album.CreatedBy, album.CreatedAt,
+	)
+	if err != nil {
+		return err
+	}
+	albumID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	result, err = tx.ExecContext(ctx, `
+		INSERT INTO album_photos (album_id, photo_id, added_at)
+		SELECT ?, p.id, ? FROM photos p
+		WHERE p.uploaded_by = ? AND p.deleted_at IS NULL AND `+predicate,
+		append([]any{albumID, album.CreatedAt, album.CreatedBy}, ruleArgs...)...,
+	)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	album.ID = albumID
+	album.PhotoCount = int(count)
 	return nil
 }

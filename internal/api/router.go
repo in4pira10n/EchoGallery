@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -235,12 +236,13 @@ type loginHeroResponse struct {
 }
 
 type albumRequest struct {
-	Name           string                   `json:"name"`
-	Description    string                   `json:"description"`
-	CoverPhotoID   *int64                   `json:"cover_photo_id"`
-	SourceKind     string                   `json:"source_kind"`
-	SmartMatchMode string                   `json:"smart_match_mode"`
-	SmartRules     []storage.SmartAlbumRule `json:"smart_rules"`
+	DuplicateSmartAlbumID int64                    `json:"duplicate_smart_album_id"`
+	Name                  string                   `json:"name"`
+	Description           string                   `json:"description"`
+	CoverPhotoID          *int64                   `json:"cover_photo_id"`
+	SourceKind            string                   `json:"source_kind"`
+	SmartMatchMode        string                   `json:"smart_match_mode"`
+	SmartRules            []storage.SmartAlbumRule `json:"smart_rules"`
 }
 
 type shareRequest struct {
@@ -1303,6 +1305,7 @@ func handleListFavoriteMedia(cfg *config.Config, registrar videoRegistrar) gin.H
 			Cursor:       c.Query("cursor"),
 			Limit:        mediaPageLimit(c),
 			MediaKind:    mediaSearchKind(c),
+			Sort:         c.Query("sort"),
 		})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -1821,6 +1824,22 @@ func handleCreateAlbumMedia(cfg *config.Config, registrar videoRegistrar) gin.Ha
 		var req albumRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求体"})
+			return
+		}
+		if req.DuplicateSmartAlbumID != 0 {
+			duplicator, ok := registrar.(interface {
+				DuplicateSmartAlbum(ctx context.Context, id int64, name, description string, userID int64) (*storage.Album, error)
+			})
+			if !ok {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "当前媒体服务不支持复制智能相册"})
+				return
+			}
+			album, err := duplicator.DuplicateSmartAlbum(c.Request.Context(), req.DuplicateSmartAlbumID, req.Name, req.Description, userID)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			c.JSON(http.StatusCreated, album)
 			return
 		}
 		if req.SourceKind == "smart" {

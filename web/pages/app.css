@@ -2337,7 +2337,7 @@ body.selection-mode .date-select-all {
   scrollbar-width: none;
   background: transparent;
   border: 0;
-  transition: opacity .28s ease, transform .28s ease;
+  transition: opacity .28s ease, transform .28s ease, visibility .28s;
   -webkit-overflow-scrolling: touch;
   opacity: var(--lightbox-underzoom-controls-opacity);
 }
@@ -2385,7 +2385,6 @@ body.selection-mode .date-select-all {
   grid-column: 1;
   justify-self: start;
   flex: 0 1 auto;
-  gap: 6px;
   height: 52px;
   max-width: min(42vw, 520px);
   padding: 4px 16px 4px 4px;
@@ -2954,7 +2953,8 @@ body.selection-mode .date-select-all {
   transform: translateY(0);
   transition:
     opacity var(--lightbox-progress-transition),
-    transform var(--lightbox-progress-transition);
+    transform var(--lightbox-progress-transition),
+    visibility var(--lightbox-progress-transition);
   opacity: var(--lightbox-underzoom-controls-opacity);
 }
 
@@ -3272,7 +3272,7 @@ body.selection-mode .date-select-all {
   appearance: none;
   -webkit-tap-highlight-color: transparent;
   opacity: var(--lightbox-underzoom-controls-opacity);
-  transition: opacity .28s ease, background .15s ease;
+  transition: opacity .28s ease, background .15s ease, visibility .28s;
 }
 
 .lb-nav svg {
@@ -3335,7 +3335,7 @@ body.selection-mode .date-select-all {
   background: transparent;
   box-shadow: none;
   z-index: 4;
-  transition: opacity .28s ease, transform .22s ease;
+  transition: opacity .28s ease, transform .22s ease, visibility .28s;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   opacity: .26;
@@ -3382,11 +3382,11 @@ body.selection-mode .date-select-all {
 }
 
 .lb-prev {
-  left: 32px;
+  left: 24px;
 }
 
 .lb-next {
-  right: 32px;
+  right: 24px;
 }
 
 .lb-nav.hidden {
@@ -3417,7 +3417,7 @@ body.selection-mode .date-select-all {
   pointer-events: auto;
   background: transparent;
   border: 0;
-  transition: opacity .28s ease, transform .28s ease;
+  transition: opacity .28s ease, transform .28s ease, visibility .28s;
   touch-action: pan-x;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -3452,7 +3452,11 @@ body.selection-mode .date-select-all {
 .lightbox.ui-hidden-by-shortcut :is(.lightbox-header, .lightbox-info, .lb-nav, .lightbox-video-progress, .lb-touch-playback-toggle, .lightbox-volume-feedback) {
   opacity: 0;
   visibility: hidden;
-  transition: none;
+  pointer-events: none;
+}
+
+.lightbox.ui-hidden-by-shortcut :is(.lightbox-header, .lightbox-info, .lightbox-video-progress) * {
+  pointer-events: none;
 }
 
 .lightbox-bookmark-menu {
@@ -3733,7 +3737,7 @@ body.selection-mode .date-select-all {
   box-shadow: 0 14px 34px rgba(0, 0, 0, .26);
   -webkit-backdrop-filter: blur(18px) saturate(135%);
   backdrop-filter: blur(18px) saturate(135%);
-  transition: opacity .18s ease, transform .18s ease;
+  transition: opacity .18s ease, transform .18s ease, visibility .18s;
   z-index: 5;
 }
 
@@ -9370,6 +9374,16 @@ html.echo-frame-open { overflow: hidden; }
   }
 }
 
+@media (max-width: 584px) {
+  .album-detail-bottom-center > .album-detail-filter {
+    display: none;
+  }
+
+  .album-detail-sort-btn {
+    width: clamp(32px, calc((100vw - 200px) / 4), 52px);
+  }
+}
+
 @media (max-width: 640px) {
   .main {
     margin-left: 0;
@@ -9428,14 +9442,6 @@ html.echo-frame-open { overflow: hidden; }
   .album-detail-bottom-controls {
     width: calc(100vw - 64px);
     max-width: calc(100vw - 64px);
-  }
-
-  .album-detail-filter {
-    flex: 0 1 auto;
-  }
-
-  .album-detail-sort-filter {
-    display: none;
   }
 
   .topbar-leading {

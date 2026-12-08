@@ -121,6 +121,9 @@ func (s *DB) migrate() error {
 	if err := s.ensureColumn("photos", "is_super_favorite", `ALTER TABLE photos ADD COLUMN is_super_favorite INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("photos", "favorited_at", `ALTER TABLE photos ADD COLUMN favorited_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	if err := s.ensureColumn("photos", "deleted_group_id", `ALTER TABLE photos ADD COLUMN deleted_group_id TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
@@ -209,6 +212,16 @@ func (s *DB) migrate() error {
 		ON photos(uploaded_by, is_super_favorite DESC, taken_at DESC, id DESC)
 		WHERE deleted_at IS NULL AND is_favorite = 1`); err != nil {
 		return err
+	}
+	for _, statement := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_photos_favorite_group_date ON photos(uploaded_by, is_super_favorite DESC, favorited_at DESC, id DESC) WHERE deleted_at IS NULL AND is_favorite = 1`,
+		`CREATE INDEX IF NOT EXISTS idx_photos_favorite_group_size ON photos(uploaded_by, is_super_favorite DESC, size DESC, id DESC) WHERE deleted_at IS NULL AND is_favorite = 1`,
+		`CREATE INDEX IF NOT EXISTS idx_photos_favorite_group_name ON photos(uploaded_by, is_super_favorite DESC, original_name COLLATE NOCASE ASC, id ASC) WHERE deleted_at IS NULL AND is_favorite = 1`,
+		`CREATE INDEX IF NOT EXISTS idx_photos_favorite_group_media_time ON photos(uploaded_by, is_super_favorite DESC, taken_at ASC, id ASC) WHERE deleted_at IS NULL AND is_favorite = 1`,
+	} {
+		if _, err := s.db.Exec(statement); err != nil {
+			return err
+		}
 	}
 	if _, err := s.db.Exec(`
 		CREATE INDEX IF NOT EXISTS idx_photos_trashed_at
@@ -362,6 +375,7 @@ CREATE TABLE IF NOT EXISTS photos (
     random_sort_key  INTEGER NOT NULL DEFAULT 0,
     is_favorite   INTEGER NOT NULL DEFAULT 0,
     is_super_favorite INTEGER NOT NULL DEFAULT 0,
+    favorited_at INTEGER NOT NULL DEFAULT 0,
     taken_at      DATETIME NOT NULL,
     uploaded_at   DATETIME NOT NULL,
     uploaded_by   INTEGER  NOT NULL,

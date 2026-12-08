@@ -473,6 +473,7 @@ const browserUnsupportedVideoExtensions = ['.wmv', '.wma'];
 const mediaKindFilterStorageKey = 'echogallery_media_kind_filter_v1';
 const albumKindFilterStorageKey = 'echogallery_album_kind_filter_v1';
 const timelineOrderStorageKey = 'echogallery_timeline_order_v1';
+const favoriteSortStorageKey = 'echogallery_favorite_sort_v1';
 const albumDetailSortStorageKey = 'echogallery_album_detail_sort_v1';
 const videoBookmarksStorageKey = 'echogallery_video_bookmarks_v2';
 const legacyVideoBookmarksStorageKey = 'echogallery_video_bookmarks_v1';
@@ -1135,9 +1136,9 @@ const icons = {
   settingsPanelHeadBlank8: '',
   settings: '',
   settingsBold: '',
-  shareSmall: '',
   favoriteSmall: '',
   favoriteFilled: '',
+  favoriteAddedTime: '',
   like: '',
   superLike: '',
   dislike: '',
@@ -1202,7 +1203,6 @@ const icons = {
   contextDownload: '',
   contextAlbum: '',
   contextMove: '',
-  contextShare: '',
   contextDelete: '',
   contextRestore: '',
 };
@@ -1231,6 +1231,7 @@ const svgIconFiles = {
   moon: 'moon.svg',
   close: 'close.svg',
   back: 'back.svg',
+  backLeftCorner: 'back-left-corner.svg',
   prev: 'prev.svg',
   next: 'next.svg',
   check: 'check.svg',
@@ -1307,12 +1308,11 @@ const svgIconFiles = {
   shareCardCopy: 'share-card-copy.svg',
   shareCardOpen: 'share-card-open.svg',
   shareCardDelete: 'share-card-delete.svg',
-  shareModalLink: 'share-modal-link.svg',
   shareModalCopy: 'context-download.svg',
   shareModalCancel: 'close.svg',
-  shareSmall: 'share-small.svg',
   favoriteSmall: 'favorite-small.svg',
   favoriteFilled: 'favorite-filled.svg',
+  favoriteAddedTime: 'fav-add-time.svg',
   like: 'like.svg',
   superLike: 'super-like.svg',
   dislike: 'dislike.svg',
@@ -1374,7 +1374,6 @@ const svgIconFiles = {
   contextDownload: 'context-download.svg',
   contextAlbum: 'context-album.svg',
   contextMove: 'context-move.svg',
-  contextShare: 'context-share.svg',
   contextDelete: 'context-delete.svg',
   contextRestore: 'context-restore.svg',
   contextConvertPlayback: 'context-convert-playback.svg',
@@ -2033,11 +2032,7 @@ function resetMediaFilteredViewState() {
   state.randomAlbumLoaded = false;
   state.randomAlbumViewLoaded = false;
   state.randomAlbumTotal = 0;
-  state.favoritePhotos = [];
-  state.favoriteCursor = '';
-  state.favoriteHasMore = true;
-  state.favoriteTotal = 0;
-  state.favoriteLoaded = false;
+  resetFavoritePage();
   state.albumPhotos = [];
   state.albumCursor = '';
   state.albumHasMore = true;
@@ -5788,6 +5783,7 @@ const portableBrowserSettingKeys = [
   mediaKindFilterStorageKey,
   timelineOrderStorageKey,
   albumDetailSortStorageKey,
+  favoriteSortStorageKey,
   globalVideoVolumeStorageKey,
   libraryBatchWorkflowEnabledStorageKey,
   libraryBatchWorkflowAggressiveStorageKey,
@@ -6386,23 +6382,42 @@ function renderAlbumViewModeControl() {
     <button class="media-filter-btn album-view-btn ${state.albumViewMode === 'list' ? 'active' : ''}" id="album-view-list-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.albumViewList'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.albumViewList'))}" aria-pressed="${state.albumViewMode === 'list' ? 'true' : 'false'}">${icons.albumViewList}</button>
   </div>`;
 }
-function renderAlbumDetailSortControl() {
-  const active = normalizeAlbumDetailSort(state.albumDetailSort);
+function normalizeFavoriteSort(sort) {
+  return ['media_time_asc', 'favorite_time', 'name', 'size'].includes(sort) ? sort : 'media_time';
+}
+function renderMediaSortControls(inFavorites = false) {
+  const active = inFavorites ? state.favoriteSort : state.albumDetailSort;
+  const ascending = inFavorites ? active === 'media_time_asc' : state.albumDetailDateAscending;
+  const dateSort = inFavorites
+    ? (ascending ? 'media_time_asc' : 'media_time')
+    : (ascending ? 'timeline_asc' : 'timeline_desc');
+  const dateLabel = inFavorites
+    ? copyText(ascending ? 'app.interface.runtime.favoriteSortMediaAsc' : 'app.interface.runtime.favoriteSortMediaDesc')
+    : copyText(ascending ? 'app.interface.s_e359f80620' : 'app.interface.s_f0e1d1b31a');
   const items = [
-    { key: 'timeline_desc', label: copyText('app.interface.s_f0e1d1b31a'), icon: icons.albumSortTimelineDesc },
-    { key: 'timeline_asc', label: copyText('app.interface.s_e359f80620'), icon: icons.albumSortTimelineAsc },
+    { key: dateSort, date: true, label: dateLabel, icon: ascending ? icons.albumSortTimelineAsc : icons.albumSortTimelineDesc },
     { key: 'name', label: copyText('app.interface.s_f0cbb52913'), icon: icons.albumSortName },
     { key: 'size', label: copyText('app.interface.s_2ad8b0b96f'), icon: icons.albumSortSize },
   ];
-  return `<div class="topbar-media-filter album-detail-sort-filter" role="group" aria-label="${escapeHTML(copyText('app.interface.runtime.albumSortAria'))}">
-    ${items.map(item => `<button class="media-filter-btn album-detail-sort-btn ${active === item.key ? 'active' : ''}" type="button" data-album-detail-sort="${item.key}" title="${item.label}" aria-label="${item.label}" aria-pressed="${active === item.key ? 'true' : 'false'}">${item.icon || ''}</button>`).join('')}
-  </div>`;
-}
-function renderAlbumDetailBottomActionControls() {
+  if (inFavorites) {
+    items.splice(1, 0, { key: 'favorite_time', label: copyText('app.interface.runtime.favoriteSortAdded'), icon: icons.favoriteAddedTime });
+  }
+  const aria = inFavorites ? copyText('app.interface.runtime.favoriteSortAria') : copyText('app.interface.runtime.albumSortAria');
   return `<div class="album-detail-bottom-center">
-    ${renderAlbumDetailSortControl()}
+    <div class="topbar-media-filter album-detail-sort-filter" role="group" aria-label="${escapeHTML(aria)}">
+      ${items.map(item => `<button class="media-filter-btn album-detail-sort-btn ${active === item.key ? 'active' : ''}" type="button" data-media-sort="${item.key}" ${item.date ? 'data-media-sort-date' : ''} title="${escapeHTML(item.label)}" aria-label="${escapeHTML(item.label)}" aria-pressed="${active === item.key}">${item.icon || ''}</button>`).join('')}
+    </div>
     ${renderMediaKindFilterControl('album-detail-filter')}
   </div>`;
+}
+function bindMediaSortControls(onSort, reverseDateSort) {
+  $$('[data-media-sort]').forEach(button => button.addEventListener('click', () => {
+    let sort = button.dataset.mediaSort;
+    if (button.hasAttribute('data-media-sort-date') && button.getAttribute('aria-pressed') === 'true') {
+      sort = reverseDateSort(sort);
+    }
+    onSort(sort);
+  }));
 }
 function canRevealInFileManager() {
   if (!canManageLibraries()) return false;
@@ -6475,6 +6490,8 @@ const state = {
   albumsLoaded: false,
   albumViewMode: 'grid',
   albumKindFilter: normalizeAlbumKindFilter(localStorage.getItem(albumKindFilterStorageKey)),
+  favoriteSort: normalizeFavoriteSort(localStorage.getItem(favoriteSortStorageKey)),
+  albumDetailDateAscending: localStorage.getItem(albumDetailSortStorageKey) === 'timeline_asc',
   albumDetailSort: normalizeAlbumDetailSort(localStorage.getItem(albumDetailSortStorageKey)),
   currentAlbum: null,
   albumPhotos: [],
@@ -6617,6 +6634,8 @@ const state = {
   favoritePhotos: [],
   favoriteCursor: '',
   favoriteHasMore: true,
+  favoriteLoadController: null,
+  favoriteOrderDirty: false,
   favoriteLoading: false,
   favoriteTotal: 0,
   favoriteLoaded: false,
@@ -9469,7 +9488,7 @@ function renderRootDebugShareModalPreview() {
       </div>
     </div>
     <div class="settings-share-actions">
-      <button class="btn" type="button" style="${escapeHTML(currentAccentButtonStyle())}">${icons.shareModalLink} ${escapeHTML(copyText('app.interface.runtime.link'))}</button>
+      <button class="btn" type="button" style="${escapeHTML(currentAccentButtonStyle())}">${icons.share} ${escapeHTML(copyText('app.interface.runtime.link'))}</button>
       <button class="btn" type="button">${icons.close} ${escapeHTML(copyText('app.interface.runtime.cancel'))}</button>
     </div>
   </div>`;
@@ -10784,7 +10803,7 @@ function renderSettingsShareRows() {
           <div class="settings-share-meta">${escapeHTML(detail)}</div>
         </div>
         <div class="settings-share-actions">
-          <button class="btn settings-share-action" type="button" data-copy-share="${link.id}" aria-label="${escapeHTML(settingsText('shares.copy'))}" title="${escapeHTML(settingsText('shares.copy'))}">${icons.shareCardCopy || icons.contextShare || icons.share || ''}</button>
+          <button class="btn settings-share-action" type="button" data-copy-share="${link.id}" aria-label="${escapeHTML(settingsText('shares.copy'))}" title="${escapeHTML(settingsText('shares.copy'))}">${icons.shareCardCopy || icons.share || ''}</button>
           <a class="btn settings-share-action" href="${url}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHTML(settingsText('shares.open'))}" title="${escapeHTML(settingsText('shares.open'))}">${icons.shareCardOpen || icons.contextReveal || ''}</a>
           <button class="btn settings-share-action is-danger" type="button" data-delete-share="${link.id}" aria-label="${escapeHTML(settingsText('shares.delete'))}" title="${escapeHTML(settingsText('shares.delete'))}">${icons.shareCardDelete || icons.contextDelete || icons.trash || ''}</button>
         </div>
@@ -12783,9 +12802,8 @@ async function renderFavorites() {
     extraAction: writable
       ? `${renderAddToAlbumSelectionAction()}<button class="btn-icon" id="unfavorite-sel-btn" type="button" title="${escapeHTML(copyText('app.interface.s_db0b6c0ec7'))}" aria-label="${escapeHTML(copyText('app.interface.s_db0b6c0ec7'))}">${icons.dislike || icons.favorite}</button>`
       : '',
-  }) + renderMediaKindFilterControl();
+  });
   $('#topbar-actions').innerHTML = '';
-  bindMediaKindFilterControl();
   bindSelectionBarHandlers({
     actionBindings: writable ? [
       { id: 'add-to-album-sel-btn', action: () => openAlbumPickerModal(null) },
@@ -12794,8 +12812,20 @@ async function renderFavorites() {
   });
 
   $('#content').innerHTML = `
+<div class="album-detail-bottom-controls">${renderMediaSortControls(true)}</div>
 <div id="favorite-wrap"></div>
 <div class="load-more" id="load-more"><div class="spinner"></div>${copyText('app.interface.commonLoading')}</div>`;
+  bindMediaKindFilterControl();
+  bindMediaSortControls(sort => {
+    if (state.favoriteSort === sort) return;
+    state.favoriteSort = sort;
+    localStorage.setItem(favoriteSortStorageKey, sort);
+    disconnectSingleLoadMoreObserver('load-more');
+    resetFavoritePage();
+    clearSelection();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    void renderFavorites();
+  }, sort => sort === 'media_time_asc' ? 'media_time' : 'media_time_asc');
   $('#download-all-favorites-btn').addEventListener('click', () => {
     void confirmDownloadAction(copyText('app.interface.d_517f6c6da1', { v0: (mediaArchiveSaveVerb()) }), () => {
       void downloadAllFavorites();
@@ -12811,12 +12841,11 @@ async function renderFavorites() {
     return;
   }
 
-  state.favoritePhotos = [];
-  state.favoriteCursor = '';
-  state.favoriteHasMore = true;
-  state.favoriteTotal = 0;
+  resetFavoritePage();
   updateFavoriteTotalHint();
+  const view = $('#favorite-wrap');
   await loadMoreFavorites();
+  if (view !== $('#favorite-wrap')) return;
   observeLoadMore('load-more', loadMoreFavorites, () => state.favoriteHasMore && !state.favoriteLoading);
 }
 
@@ -12961,7 +12990,7 @@ function renderTimelineGrid() {
 function appendFavoriteGrid(newPhotos) {
   const container = $('#favorite-wrap');
   if (!container) return;
-  if (state.favoritePhotos.length === 0 && newPhotos.length === 0) {
+  if (!state.favoriteHasMore && state.favoritePhotos.length === 0 && newPhotos.length === 0) {
     container.innerHTML = `<div class="empty">${icons.favorite}<p>${escapeHTML(copyText('app.interface.runtime.emptyFavorites'))}</p></div>`;
     updateLoadMoreUI('load-more', false);
     return;
@@ -12976,59 +13005,72 @@ function appendFavoriteGrid(newPhotos) {
   setPhotoWallGrid(grid, state.favoritePhotos);
 }
 
-function sortFavoritePhotosInPlace() {
-  state.favoritePhotos.sort((a, b) => {
-    const superDiff = Number(!!b.is_super_favorite) - Number(!!a.is_super_favorite);
-    if (superDiff) return superDiff;
-    const timeA = Date.parse(a.taken_at || a.uploaded_at || '') || 0;
-    const timeB = Date.parse(b.taken_at || b.uploaded_at || '') || 0;
-    if (timeA !== timeB) return timeB - timeA;
-    return Number(b.id || 0) - Number(a.id || 0);
-  });
-}
-
-function rerenderFavoriteGrid() {
-  const container = $('#favorite-wrap');
-  if (!container) return;
-  sortFavoritePhotosInPlace();
-  appendFavoriteGrid(state.favoritePhotos);
-  renderFavoritesEmptyStateIfNeeded();
-}
-
 function updateFavoriteTotalHint() {
   const hint = $('#favorite-total-hint');
   if (!hint) return;
   hint.textContent = copyText('app.interface.d_7cb33fddb4', { v0: (state.favoriteTotal || 0) });
 }
 
+function resetFavoritePage() {
+  state.favoriteOrderDirty = false;
+  state.favoriteLoadController?.abort();
+  state.favoriteLoadController = null;
+  state.favoriteLoading = false;
+  state.favoritePhotos = [];
+  state.favoriteCursor = '';
+  state.favoriteHasMore = true;
+  state.favoriteTotal = 0;
+  state.favoriteLoaded = false;
+}
+
 async function loadMoreFavorites() {
   if (state.favoriteLoading || !state.favoriteHasMore) return;
+  const controller = new AbortController();
+  state.favoriteLoadController = controller;
   state.favoriteLoading = true;
+  const cursor = state.favoriteCursor;
+  const library = activeLibraryIdentity(state.serverSettings);
   try {
-    const params = new URLSearchParams();
+    const sort = state.favoriteSort;
+    const params = new URLSearchParams({
+      sort: sort === 'media_time_asc' ? 'media_time' : sort,
+      order: sort === 'media_time_asc' || sort === 'name' ? 'asc' : 'desc',
+    });
     appendMediaKindParam(params);
-    if (state.favoriteCursor) params.set('cursor', state.favoriteCursor);
-    const query = params.toString();
-    const url = '/api/media/favorites' + (query ? `?${query}` : '');
-    const page = await api.get(url);
+    if (cursor) params.set('cursor', cursor);
+    const page = await getWithLoadTimeout(`/api/media/favorites?${params}`, { signal: controller.signal });
+    if (controller.signal.aborted || library !== activeLibraryIdentity(state.serverSettings)) return;
     const photos = page.photos || [];
-    state.favoriteTotal = Number.isFinite(Number(page.total)) ? Number(page.total) : state.favoritePhotos.length + photos.length;
-    updateFavoriteTotalHint();
-    state.favoritePhotos.push(...photos);
-    sortFavoritePhotosInPlace();
+    if (!cursor) state.favoriteTotal = Number(page.total) || photos.length;
+    // A change in priority can move a loaded favorite past the current cursor.
+    if (state.favoriteOrderDirty) {
+      const loadedIDs = new Set(state.favoritePhotos.map(photo => photo.id));
+      state.favoritePhotos.push(...photos.filter(photo => !loadedIDs.has(photo.id)));
+    } else {
+      state.favoritePhotos.push(...photos);
+    }
     state.favoriteCursor = page.next_cursor || '';
-    state.favoriteHasMore = page.has_more || false;
+    state.favoriteHasMore = !!page.has_more;
     state.favoriteLoaded = true;
-    rerenderFavoriteGrid();
-    requestVisibleThumbnailWarmup('favorites', photos);
+    if (state.view === 'favorites') {
+      updateFavoriteTotalHint();
+      appendFavoriteGrid(photos);
+      requestVisibleThumbnailWarmup('favorites', photos);
+    }
   } catch (e) {
+    if (controller.signal.aborted) return;
     console.error(e);
     state.favoriteHasMore = false;
-    showToast(copyText('app.interface.s_5ec59cad90'), 5000);
+    if (state.view === 'favorites') showToast(copyText('app.interface.s_5ec59cad90'), 5000);
   } finally {
-    state.favoriteLoading = false;
-    updateLoadMoreUI('load-more', state.favoriteHasMore);
-    maybeLoadMoreImmediately('load-more', loadMoreFavorites, () => state.favoriteHasMore && !state.favoriteLoading);
+    if (state.favoriteLoadController === controller) {
+      state.favoriteLoadController = null;
+      state.favoriteLoading = false;
+      if (state.view === 'favorites') {
+        updateLoadMoreUI('load-more', state.favoriteHasMore);
+        maybeLoadMoreImmediately('load-more', loadMoreFavorites, () => state.favoriteHasMore && !state.favoriteLoading);
+      }
+    }
   }
 }
 
@@ -13969,7 +14011,7 @@ function photoContextMenuItems(photo, thumbEl, listRef, containingAlbums = [], o
     '-',
     {
       role: 'share',
-      icon: isShared ? icons.shareModalLink : icons.contextShare,
+      icon: icons.share,
       label: isShared ? copyText('app.interface.s_cfd638a5e3') : copyText('app.interface.s_abf17e6cfa'),
       action: () => isShared ? copyExistingShareLink('photo', photo.id) : openShareModal('photo', photo.id),
     },
@@ -14951,6 +14993,7 @@ function albumContextMenuItems(album, options = {}) {
     items.push(
       '-',
       { role: 'edit', icon: icons.libraryCardEdit, label: copyText('app.interface.s_13794d2141'), action: () => openSmartAlbumModal(album) },
+      { role: 'duplicate', icon: icons.shareCardCopy, label: copyText('app.interface.runtime.duplicateSmartAlbum'), action: () => openCreateAlbumModal(null, album) },
       { role: 'delete', icon: icons.libraryCardDelete, label: copyText('app.interface.commonDelete'), danger: true, action: () => deleteAlbum(album) },
     );
   } else if (!folderAlbum && canWriteMedia()) {
@@ -15020,44 +15063,6 @@ function updatePhotoFavoriteInCollections(photoId, favorite, superFavorite = fal
       if (photo && photo.id === photoId) applyFavoriteStateToPhoto(photo, favorite, superFavorite);
     });
   });
-}
-
-function sortFavoritePhotosInPlace() {
-  state.favoritePhotos.sort((a, b) => {
-    const superDiff = Number(!!b.is_super_favorite) - Number(!!a.is_super_favorite);
-    if (superDiff !== 0) return superDiff;
-    const takenA = a && a.taken_at ? new Date(a.taken_at).getTime() : 0;
-    const takenB = b && b.taken_at ? new Date(b.taken_at).getTime() : 0;
-    if (takenA !== takenB) return takenB - takenA;
-    return Number(b && b.id) - Number(a && a.id);
-  });
-}
-
-function syncFavoritePhotoList(photoId, favorite, superFavorite = false, sourcePhoto = null) {
-  const existingIndex = state.favoritePhotos.findIndex(photo => Number(photo && photo.id) === Number(photoId));
-  if (!favorite) {
-    if (existingIndex >= 0) {
-      state.favoritePhotos.splice(existingIndex, 1);
-      if (state.favoriteLoaded) {
-        state.favoriteTotal = Math.max(0, (state.favoriteTotal || 0) - 1);
-        updateFavoriteTotalHint();
-      }
-    }
-    return;
-  }
-  if (existingIndex >= 0) {
-    applyFavoriteStateToPhoto(state.favoritePhotos[existingIndex], favorite, superFavorite);
-    sortFavoritePhotosInPlace();
-    if (state.favoriteLoaded) updateFavoriteTotalHint();
-    return;
-  }
-  if (!state.favoriteLoaded || !sourcePhoto) return;
-  const favoritePhoto = { ...sourcePhoto };
-  applyFavoriteStateToPhoto(favoritePhoto, favorite, superFavorite);
-  state.favoritePhotos.push(favoritePhoto);
-  sortFavoritePhotosInPlace();
-  state.favoriteTotal = Math.max(0, Number(state.favoriteTotal) || 0) + 1;
-  updateFavoriteTotalHint();
 }
 
 function updateFavoriteButtonsInDOM(photoId, favorite, superFavorite = false, { animateButton = null } = {}) {
@@ -15165,7 +15170,7 @@ function syncLightboxShareButton() {
   $('#lb-more')?.classList.toggle('hidden', isRootDebugMedia(photo));
   if (!shareBtn || !photo || !canManageShareLinks() || isRootDebugMedia(photo)) return;
   const isShared = !!state.shareMap[`photo:${photo.id}`];
-  shareBtn.innerHTML = isShared ? icons.shareModalLink : icons.share;
+  shareBtn.innerHTML = icons.share;
   shareBtn.title = isShared ? copyText('app.interface.s_cfd638a5e3') : copyText('app.interface.s_7a92434114');
   shareBtn.setAttribute('aria-label', isShared ? copyText('app.interface.s_cfd638a5e3') : copyText('app.interface.s_7a92434114'));
 }
@@ -15176,6 +15181,18 @@ function favoriteToastForTransition(next, photo) {
   if (next.kind === 'remove') return copyText('app.interface.s_d72714eb4b');
   if (next.kind === 'add') return copyText('app.interface.s_89ddfdfcc4');
   return photo && photo.is_super_favorite ? copyText('app.interface.s_877b5c0f9b') : copyText('app.interface.s_89ddfdfcc4');
+}
+
+function refreshFavoritesAfterChange() {
+  if (state.view === 'favorites' && $('#lightbox')?.classList.contains('open')) {
+    state.favoriteOrderDirty = true;
+    return;
+  }
+  resetFavoritePage();
+  if (state.view === 'favorites') {
+    disconnectSingleLoadMoreObserver('load-more');
+    void renderFavorites();
+  }
 }
 
 async function toggleFavorite(photo, { mode = 'click', sourceButton = null } = {}) {
@@ -15190,7 +15207,6 @@ async function toggleFavorite(photo, { mode = 'click', sourceButton = null } = {
     await setPhotoFavorite(photo.id, nextFavorite, nextSuperFavorite);
     const knownPhoto = findKnownPhotoByID(photo.id) || photo;
     applyFavoriteStateToPhoto(knownPhoto, nextFavorite, nextSuperFavorite);
-    syncFavoritePhotoList(photo.id, nextFavorite, nextSuperFavorite, knownPhoto);
     updateFavoriteButtonsInDOM(photo.id, nextFavorite, nextSuperFavorite, {
       animateButton: mode === 'hold' ? sourceButton : null,
     });
@@ -15205,7 +15221,7 @@ async function toggleFavorite(photo, { mode = 'click', sourceButton = null } = {
         animateIcon: mode === 'hold' && sourceButton && sourceButton.id === 'lb-favorite',
       });
     }
-    if (state.view === 'favorites' && (next.kind === 'upgrade' || next.kind === 'downgrade')) rerenderFavoriteGrid();
+    refreshFavoritesAfterChange();
     showToast(favoriteToastForTransition(next, knownPhoto));
   } catch (e) {
     showToast(copyText('app.interface.s_e80d7fcdfc') + ((e && e.error) || e), 3200);
@@ -15219,11 +15235,11 @@ async function unfavoriteSelected() {
   for (const id of ids) {
     try {
       await setPhotoFavorite(id, false);
-      syncFavoritePhotoList(id, false, false);
     } catch (e) {
       console.error("取消收藏失败:", id, e);
     }
   }
+  resetFavoritePage();
   clearSelection();
   switchView('favorites');
 }
@@ -15992,7 +16008,7 @@ function openAdjacentAlbum(offset) {
 }
 
 function albumDetailPillContent(album) {
-  return `<button class="album-detail-back-btn" id="album-detail-back-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}">${icons.back}</button>
+  return `<button class="album-detail-back-btn" id="album-detail-back-btn" type="button" title="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}" aria-label="${escapeHTML(copyText('app.interface.runtime.albumDetailBack'))}">${icons.backLeftCorner || icons.back}</button>
   <span class="album-detail-title" title="${escapeHTML(albumRelativeAddress(album) || albumDisplayTitle(album))}">${escapeHTML(albumDisplayTitle(album))}</span>`;
 }
 
@@ -16050,7 +16066,7 @@ async function renderAlbumDetail() {
 
   $('#content').innerHTML = `
 <div class="album-detail-pill" id="album-detail-pill">${albumDetailPillContent(album)}</div>
-${showFolderListing ? '' : `<div class="album-detail-bottom-controls" id="album-detail-bottom-controls">${renderAlbumDetailBottomActionControls()}</div>`}
+${showFolderListing ? '' : `<div class="album-detail-bottom-controls" id="album-detail-bottom-controls">${renderMediaSortControls()}</div>`}
 <div id="album-child-wrap"></div><div class="load-more load-more-top" id="load-more-top" ${showFolderListing ? 'style="display:none"' : ''}><div class="spinner"></div>${escapeHTML(copyText('app.interface.runtime.loadEarlier'))}</div><div id="album-groups"></div><div class="load-more" id="load-more" ${showFolderListing ? 'style="display:none"' : ''}><div class="spinner"></div>${copyText('app.interface.commonLoading')}</div>`;
   renderAlbumChildGrid(childAlbums);
   const hasPendingAlbumFocus = !!state.pendingAlbumPhotoID;
@@ -16065,23 +16081,25 @@ ${showFolderListing ? '' : `<div class="album-detail-bottom-controls" id="album-
     });
   } else {
     bindMediaKindFilterControl();
-    $$('[data-album-detail-sort]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const next = normalizeAlbumDetailSort(btn.dataset.albumDetailSort);
-        if (next === state.albumDetailSort) return;
-        state.albumDetailSort = next;
-        localStorage.setItem(albumDetailSortStorageKey, next);
-        state.albumPhotos = [];
-        state.albumCursor = '';
-        state.albumHasMore = true;
-        state.albumHasBefore = false;
-        state.albumLoadingBefore = false;
-        state.albumLocateMissingBeforeCount = 0;
-        state.albumLocatingActive = false;
-        state.albumDetailLoadedKey = '';
-        renderAlbumDetail();
-      });
-    });
+    bindMediaSortControls(next => {
+      if (next === state.albumDetailSort) return;
+      state.albumDetailSort = next;
+      if (next.startsWith('timeline_')) state.albumDetailDateAscending = next === 'timeline_asc';
+      localStorage.setItem(albumDetailSortStorageKey, next);
+      albumContentRevision++;
+      cancelAlbumLocate();
+      state.albumLoading = false;
+      clearSelection();
+      state.albumPhotos = [];
+      state.albumCursor = '';
+      state.albumHasMore = true;
+      state.albumHasBefore = false;
+      state.albumLoadingBefore = false;
+      state.albumLocateMissingBeforeCount = 0;
+      state.albumLocatingActive = false;
+      state.albumDetailLoadedKey = '';
+      void renderAlbumDetail();
+    }, sort => sort === 'timeline_asc' ? 'timeline_desc' : 'timeline_asc');
   }
   $('#album-detail-back-btn')?.addEventListener('click', () => {
     if (showDirectMediaOnly) {
@@ -17818,6 +17836,11 @@ function closeLightbox() {
   clearLightboxUnderzoomState();
   resetLightboxDismissProxy();
   clearLightboxDismissFade();
+  if (state.favoriteOrderDirty) {
+    queueMicrotask(() => {
+      if (state.favoriteOrderDirty) refreshFavoritesAfterChange();
+    });
+  }
 }
 function exitLightboxToContext() {
   const returnView = state.lightboxReturnView;
@@ -19453,12 +19476,15 @@ function renderEditAlbumModal() {
   </div>
 </div>`;
 }
-function openCreateAlbumModal(afterCreate = null) {
+function openCreateAlbumModal(afterCreate = null, smartAlbum = null) {
   if (!canWriteMedia()) return forbidVisitorAction();
   const modal = $('#create-album-modal');
   modal._afterCreate = typeof afterCreate === 'function' ? afterCreate : null;
+  modal.dataset.duplicateSmartAlbumId = smartAlbum ? String(smartAlbum.id) : '';
   modal.classList.add('open');
-  $('#album-name-input').value = '';
+  $('#album-name-input').value = smartAlbum
+    ? copyText('app.interface.runtime.duplicateSmartAlbumName', { name: Array.from(smartAlbum.name || '').slice(0, 40).join('') })
+    : '';
   $('#album-desc-input').value = '';
   $('#cancel-album-btn').onclick = () => {
     modal._afterCreate = null;
@@ -19484,13 +19510,24 @@ async function createAlbum() {
   const name = $('#album-name-input').value.trim();
   if (!name) { alert(copyText('app.createAlbum.emptyNameAlert')); return; }
   try {
-		const createdAlbum = await api.post('/api/media/albums', { name, description: $('#album-desc-input').value.trim() });
+    const duplicateID = Number(modal.dataset.duplicateSmartAlbumId || 0);
+    const payload = { name, description: $('#album-desc-input').value.trim() };
+    if (duplicateID) payload.duplicate_smart_album_id = duplicateID;
+    const createdAlbum = await withButtonBusy($('#confirm-album-btn'), copyText('app.interface.commonSaving'), () => api.post('/api/media/albums', payload));
 	    const afterCreate = modal._afterCreate;
 	    modal._afterCreate = null;
 	    modal.classList.remove('open');
     invalidateAlbumListState();
     if (typeof afterCreate === 'function') {
       await afterCreate(createdAlbum);
+      return;
+    }
+    if (duplicateID) {
+      if (state.albumKindFilter === 'smart') {
+        state.albumKindFilter = 'all';
+        localStorage.setItem(albumKindFilterStorageKey, state.albumKindFilter);
+      }
+      await openAlbumDetail(createdAlbum);
       return;
     }
     // 新建的是用户相册；若当前停留在“文件夹”筛选，不应让刚创建的相册看起来像没有成功。
@@ -19500,7 +19537,11 @@ async function createAlbum() {
     }
     // 通过 switchView 而不是直接 render，确保菜单高亮和 hash 保持一致。
     switchView('albums');
-  } catch(e) { alert(copyText('app.interface.s_3acc59fba4') + (e.error || e)); }
+  } catch (e) {
+    alert(modal.dataset.duplicateSmartAlbumId
+      ? copyText('app.interface.runtime.duplicateSmartAlbumFailed')
+      : copyText('app.interface.s_3acc59fba4') + (e.error || e));
+  }
 }
 async function saveEditedAlbum() {
   if (!canWriteMedia()) return forbidVisitorAction();
@@ -19733,7 +19774,7 @@ function renderShareModal() {
       </div>
     </div>
     <div class="settings-share-actions">
-      <button class="btn" id="share-link-btn" type="button">${icons.shareModalLink} ${escapeHTML(copyText('app.share.link'))}</button>
+      <button class="btn" id="share-link-btn" type="button">${icons.share} ${escapeHTML(copyText('app.share.link'))}</button>
       <button class="btn" id="share-cancel-btn" type="button">${icons.close} ${escapeHTML(copyText('app.share.cancel'))}</button>
     </div>
   </div>
