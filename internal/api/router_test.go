@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1231,6 +1232,7 @@ func TestSettingsUpdate_VisitorOnlySavesOwnPreferences(t *testing.T) {
 		"slideshow_loop":false,
 		"slideshow_interval":8000,
 		"lightbox_zoom":110,
+		"lightbox_elements":{"zoom":false,"info_location":false,"share":true,"lb-close":false},
 		"video_autoplay_next":true,
 		"video_section_min_minutes":12,
 		"experimental_prefetch_neighbors":true,
@@ -1288,6 +1290,43 @@ func TestSettingsUpdate_VisitorOnlySavesOwnPreferences(t *testing.T) {
 	}
 	if settings.ProgressiveLinearLayerEnabled || settings.ProgressiveLinearLayerColor != "#336699" || settings.ProgressiveLayerDarkColor != "#112233" {
 		t.Fatal("设置 API 应返回已保存的渐变层偏好")
+	}
+	wantLightbox := map[string]bool{"zoom": false, "info_location": false}
+	if !reflect.DeepEqual(settings.LightboxElements, wantLightbox) ||
+		!reflect.DeepEqual(savedVisitor.Preferences.LightboxElements, wantLightbox) {
+		t.Fatalf("lightbox preferences should save only supported, hidden elements: %+v", settings.LightboxElements)
+	}
+	for _, tc := range []struct {
+		name, payload string
+		want          map[string]bool
+	}{
+		{"older client", `{"theme":"dark"}`, wantLightbox},
+		{"restore defaults", `{"theme":"dark","lightbox_elements":{}}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(tc.payload))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: authCookieName, Value: testToken(t, cfg.JWTSecret, "bob")})
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("update failed: %d %s", w.Code, w.Body.String())
+			}
+			profile, err := config.LoadProfile(cfg, "bob")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(profile.Preferences.LightboxElements, tc.want) {
+				t.Fatalf("saved lightbox preferences = %+v, want %+v", profile.Preferences.LightboxElements, tc.want)
+			}
+		})
+	}
+	savedAdmin, err := config.LoadProfile(cfg, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(savedAdmin.Preferences.LightboxElements) != 0 {
+		t.Fatal("visitor settings must not affect the administrator")
 	}
 	if len(savedVisitor.Libraries) != 0 || strings.TrimSpace(savedVisitor.StoragePath) != "" {
 		t.Fatalf("期望访客 profile 不写入共享资源库，得到 %+v", savedVisitor)

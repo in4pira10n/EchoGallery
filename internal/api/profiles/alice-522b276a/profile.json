@@ -26,6 +26,9 @@
     "grid_size": 180,
     "grid_gap": 2,
     "thumb_radius": 2,
+    "progressive_linear_layer_enabled": true,
+    "progressive_linear_layer_color": "",
+    "progressive_linear_layer_dark_color": "",
     "sidebar_auto_hide": false,
     "slideshow_mode": "random",
     "slideshow_loop": false,
@@ -53,6 +56,7 @@
     "low_resource_mode": false,
     "player_keymap": "",
     "subtitles_enabled": true,
+    "subtitle_bottom_offset": 12,
     "subtitle_font_size": 100,
     "subtitle_color": "#ffffff",
     "subtitle_background_opacity": 72

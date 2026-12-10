@@ -351,7 +351,8 @@
       "ariaLabel": "全局搜索",
       "placeholder": "搜索文件名、类型、UUID",
       "close": "关闭",
-      "loadMore": "加载更多"
+      "loadMore": "加载更多",
+      "bookmarks": "书签"
     },
     "danmaku": {
       "title": "为视频匹配弹幕",
@@ -704,6 +705,49 @@
         "thumbnailDirCopy": "建议放到空间更充足的磁盘，重启后生效",
         "trashDir": "回收站目录",
         "trashDirCopy": "永久删除时移动到这里"
+      },
+      "lightbox": {
+        "title": "灯箱自定义",
+        "copy": "选择灯箱中显示的控件和信息。",
+        "reset": "恢复默认",
+        "groups": {
+          "header": "顶部控件",
+          "actions": "右上角按钮",
+          "playback": "导航与播放",
+          "info": "底部信息标签"
+        },
+        "elements": {
+          "filename": "文件名",
+          "zoom": "缩放条",
+          "fit": "适应尺寸按钮",
+          "slideshow_interval": "幻灯片间隔",
+          "slideshow_loop": "幻灯片循环",
+          "bookmarks": "视频书签",
+          "favorite": "收藏",
+          "share": "分享",
+          "more": "更多操作",
+          "slideshow": "启动或停止幻灯片",
+          "previous": "上一个媒体",
+          "next": "下一个媒体",
+          "video_progress": "视频进度条",
+          "touch_playback": "触屏播放与暂停按钮",
+          "volume_feedback": "音量提示",
+          "info_format": "格式",
+          "info_captured": "拍摄时间",
+          "info_dimensions": "像素尺寸",
+          "info_ratio": "宽高比",
+          "info_size": "文件大小",
+          "info_camera": "相机",
+          "info_aperture": "光圈",
+          "info_shutter": "快门速度",
+          "info_iso": "ISO",
+          "info_focal": "焦距",
+          "info_orientation": "方向",
+          "info_location": "地理位置",
+          "info_uploader": "弹幕来源上传者",
+          "info_codec": "视频编码",
+          "info_framerate": "帧率"
+        }
       },
       "playback": {
         "slideshowInterval": "默认幻灯片间隔",

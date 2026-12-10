@@ -237,13 +237,14 @@ type LocateAlbumParams struct {
 
 // SearchPhotosParams 查询媒体搜索结果参数。
 type SearchPhotosParams struct {
-	UserID       int64
-	Query        string
-	Cursor       string
-	Limit        int
-	MediaKind    string
-	OnlyFavorite bool
-	IncludeTotal bool
+	UserID        int64
+	Query         string
+	Cursor        string
+	Limit         int
+	MediaKind     string
+	OnlyFavorite  bool
+	OnlyBookmarks bool
+	IncludeTotal  bool
 }
 
 // RandomPhotosParams 查询乱序相册媒体参数。

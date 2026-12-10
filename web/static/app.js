@@ -1081,7 +1081,6 @@ const icons = {
   advancedSettings: '',
   topbarLoadAll: '',
   topbarUpload: '',
-  topbarDownloadFavorites: '',
   topbarShuffle: '',
   topbarReturnRandomPosition: '',
   topbarSave: '',
@@ -1126,6 +1125,7 @@ const icons = {
   topbarRestoreSelected: '',
   settingsPanelHeadUpdate: '',
   settingsPanelHeadSubtitle: '',
+  settingsPanelHeadLightbox: '',
   settingsPanelHeadBlank1: '',
   settingsPanelHeadBlank2: '',
   settingsPanelHeadBlank3: '',
@@ -1209,6 +1209,7 @@ const icons = {
 const svgIconFiles = {
   settingsPanelHeadDanmaku: 'settings-panel-head-danmaku.svg',
   settingsPanelHeadSubtitle: 'settings-panel-head-subtitle.svg',
+  settingsPanelHeadLightbox: 'settings-panel-lightbox.svg',
   danmaku: 'danmaku.svg',
   danmakuRefresh: 'danmaku-refresh.svg',
   rootDebug: 'root-debug.svg',
@@ -1247,7 +1248,6 @@ const svgIconFiles = {
   advancedSettings: 'advanced-settings.svg',
   topbarLoadAll: 'topbar-load-all.svg',
   topbarUpload: 'topbar-upload.svg',
-  topbarDownloadFavorites: 'topbar-download-favorites.svg',
   topbarShuffle: 'topbar-shuffle.svg',
   topbarReturnRandomPosition: 'topbar-return-random-position.svg',
   topbarSave: 'topbar-save.svg',
@@ -2823,15 +2823,42 @@ function showVideoProgressActivity(duration = 3000) {
   const progress = $('#lb-video-progress');
   if (!progress || progress.classList.contains('hidden')) return;
   const touchPlaybackToggle = $('#lb-touch-playback-toggle');
+  const activityFavorite = $('#lb-video-activity-favorite');
+  const lightbox = $('#lightbox');
   progress.classList.add('active');
   touchPlaybackToggle?.classList.add('active');
+  activityFavorite?.classList.toggle('active', !!lightbox?.classList.contains('ui-idle'));
   clearTimeout(state.lightboxVideoProgressTimer);
   state.lightboxVideoProgressTimer = setTimeout(() => {
     if (!progress.classList.contains('scrubbing')) {
       progress.classList.remove('active');
       touchPlaybackToggle?.classList.remove('active');
+      activityFavorite?.classList.remove('active');
     }
   }, duration);
+}
+
+function showLightboxFavoriteActivity(duration = 1000) {
+  const lightbox = $('#lightbox');
+  const activityFavorite = $('#lb-video-activity-favorite');
+  const photo = state.lightboxPhotos[state.lightboxIndex];
+  if (!lightbox || !activityFavorite || !lightbox.classList.contains('open') || !photo) return;
+  clearTimeout(state.lightboxFavoriteActivityTimer);
+  state.lightboxFavoriteActivityTimer = null;
+  activityFavorite.classList.remove('media-switch-activity', 'toggle-activity');
+  const visible = !!(photo.is_favorite || photo.is_super_favorite);
+  if (!visible || !isLightboxElementEnabled('favorite') || isRootDebugMedia(photo)) return;
+  const photoID = Number(photo.id);
+  requestAnimationFrame(() => {
+    const currentPhoto = state.lightboxPhotos[state.lightboxIndex];
+    if (!lightbox.classList.contains('open') || Number(currentPhoto?.id) !== photoID
+        || !currentPhoto || !(currentPhoto.is_favorite || currentPhoto.is_super_favorite)) return;
+    activityFavorite.classList.add('media-switch-activity');
+    state.lightboxFavoriteActivityTimer = setTimeout(() => {
+      activityFavorite.classList.remove('media-switch-activity');
+      state.lightboxFavoriteActivityTimer = null;
+    }, duration);
+  });
 }
 function seekVideoFromProgressClientX(track, clientX) {
   const photo = state.lightboxPhotos[state.lightboxIndex];
@@ -2918,6 +2945,7 @@ function beginVideoProgressScrub(e, track) {
   state.videoProgressScrubPointerId = e.pointerId;
   state.videoProgressClickSuppressUntil = Date.now() + 450;
   progress.classList.add('active', 'scrubbing');
+  $('#lb-video-activity-favorite')?.classList.toggle('active', !!$('#lightbox')?.classList.contains('ui-idle'));
   progress.classList.toggle('touching', e.pointerType === 'touch' || e.pointerType === 'pen');
   if (track.setPointerCapture) {
     try { track.setPointerCapture(e.pointerId); } catch (_) {}
@@ -5290,6 +5318,7 @@ function renderSearchOverlay() {
         ${renderSearchFilterButton('video', copyText('app.interface.mediaVideo'))}
         ${renderSearchFilterButton('album', copyText('app.interface.s_c657c81e6b'))}
         ${renderSearchFilterButton('favorite', copyText('app.interface.albumFavorites'))}
+        ${renderSearchFilterButton('bookmark', copyText('app.search.bookmarks'))}
       </div>
     </div>
     <div class="search-status" id="search-status"></div>
@@ -5381,6 +5410,7 @@ async function runGlobalSearch(query, { reset = false } = {}) {
       if (state.searchFilter === 'photo') params.set('kind', 'image');
       if (state.searchFilter === 'video') params.set('kind', 'video');
       if (state.searchFilter === 'favorite') params.set('favorite', '1');
+      if (state.searchFilter === 'bookmark') params.set('bookmarks', '1');
       if (!reset && state.searchCursor) params.set('cursor', state.searchCursor);
       const response = await fetchWithPageSession(`/api/media/search?${params.toString()}`, { signal: controller.signal });
       if (!response.ok) throw await buildAPIError(response);
@@ -5976,6 +6006,7 @@ function applyServerSettings(data = {}) {
   state.serverSettings.progressive_linear_layer_dark_color = normalizeHexColor(data.progressive_linear_layer_dark_color);
   state.serverSettings.warm_enabled = data.warm_enabled !== false;
   state.serverSettings.lightbox_ui_idle_seconds = normalizeLightboxUIIdleSeconds(data.lightbox_ui_idle_seconds, 0);
+  state.serverSettings.lightbox_elements = normalizeLightboxElements(data.lightbox_elements);
   state.serverSettings.low_resource_mode = !!data.low_resource_mode;
   persistGlobalVideoVolume(state.globalVideoVolume);
   state.serverSettings.pwa_icon_url = data.pwa_icon_url || '';
@@ -5993,6 +6024,7 @@ function applyServerSettings(data = {}) {
   applyDisplaySettings();
   applyLightboxZoom();
   updateSlideshowControls();
+  applyLightboxElementVisibility();
   syncSidebarUI();
   syncNavActiveView(state.view);
   syncRoleAwareNavigation();
@@ -6034,6 +6066,7 @@ function buildSettingsPayload() {
     video_section_min_minutes: state.videoSectionMinMinutes || 10,
     warm_enabled: isWarmEnabled(),
     lightbox_ui_idle_seconds: normalizeLightboxUIIdleSeconds(state.serverSettings.lightbox_ui_idle_seconds, 0),
+    lightbox_elements: normalizeLightboxElements(state.serverSettings.lightbox_elements),
     throttled_video_seek: !!state.throttledVideoSeek,
     video_seek_throttle_ms: normalizeVideoSeekThrottleMS(state.videoSeekThrottleMS, 240),
     video_volume_min_percent: normalizeVideoVolumePercent(state.videoVolumeMinPercent, 0),
@@ -6613,6 +6646,7 @@ const state = {
     progressive_linear_layer_dark_color: '',
     warm_enabled: true,
     lightbox_ui_idle_seconds: 0,
+    lightbox_elements: {},
     low_resource_mode: false,
     player_keymap: '',
   },
@@ -6672,6 +6706,7 @@ const state = {
   lightboxFavoriteKeyHoldActive: false,
   lightboxFavoriteKeyHoldTriggered: false,
   lightboxVideoProgressTimer: null,
+  lightboxFavoriteActivityTimer: null,
   videoBookmarkHintTimer: null,
   videoBookmarkHint: null,
   pendingVideoSeek: null,
@@ -8410,12 +8445,27 @@ function bindNav() {
           setNavPickerOpen(true);
           return;
         }
-        if (isActive && nav && nav.classList.contains('nav-picker-open')) {
+        if (isActive && a.dataset.view !== 'albums' && nav && nav.classList.contains('nav-picker-open')) {
           closeNavPicker();
           return;
         }
       }
       closeNavPicker();
+      if (a.dataset.view === 'albums' && isActive) {
+        invalidateAlbumListState();
+        albumBackPreviews.clear();
+        albumContentRevision++;
+        state.albumLoading = false;
+        state.albumLoadingBefore = false;
+        state.lastAlbumDetailID = null;
+        state.currentAlbumID = null;
+        state.currentAlbum = null;
+        state.albumDirectMediaOnlyID = null;
+        state.albumDetailLoadedKey = '';
+        void switchView('albums');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
       if (a.dataset.view === 'albums' && state.lastAlbumDetailID) {
         openLastAlbumDetail();
         return;
@@ -10947,6 +10997,112 @@ function refreshVideoBookmarkThumbIndicators() {
   updateVideoBookmarkThumbIndicators();
 }
 
+const lightboxElementGroups = {
+  header: {
+    filename: '#lb-title',
+    zoom: '.lightbox-zoom-wrap',
+    fit: '#lb-fit-height',
+    slideshow_interval: '.lightbox-slideshow-controls .lightbox-slider-wrap',
+    slideshow_loop: '#lb-slideshow-loop',
+  },
+  actions: {
+    bookmarks: '#lb-video-bookmark',
+    favorite: '#lb-favorite',
+    share: '#lb-share',
+    more: '#lb-more',
+    slideshow: '#lb-slideshow-toggle',
+  },
+  playback: {
+    previous: '#lb-prev',
+    next: '#lb-next',
+    video_progress: '#lb-video-progress',
+    touch_playback: '#lb-touch-playback-toggle',
+    volume_feedback: '#lb-volume-feedback',
+  },
+  info: {
+    info_format: null,
+    info_captured: null,
+    info_dimensions: null,
+    info_ratio: null,
+    info_size: null,
+    info_camera: null,
+    info_aperture: null,
+    info_shutter: null,
+    info_iso: null,
+    info_focal: null,
+    info_orientation: null,
+    info_location: null,
+    info_uploader: null,
+    info_codec: null,
+    info_framerate: null,
+  },
+};
+
+function normalizeLightboxElements(elements) {
+  return Object.fromEntries(
+    Object.values(lightboxElementGroups).flatMap(group => Object.keys(group))
+      .filter(id => elements?.[id] === false)
+      .map(id => [id, false])
+  );
+}
+
+function isLightboxElementEnabled(id) {
+  return state.serverSettings.lightbox_elements?.[id] !== false;
+}
+
+function applyLightboxElementVisibility() {
+  const box = $('#lightbox');
+  if (!box) return;
+  for (const group of Object.values(lightboxElementGroups)) {
+    for (const [id, selector] of Object.entries(group)) {
+      if (selector) $(selector, box)?.classList.toggle('lightbox-element-hidden', !isLightboxElementEnabled(id));
+    }
+  }
+  $('#lb-video-activity-favorite', box)?.classList.toggle('lightbox-element-hidden', !isLightboxElementEnabled('favorite'));
+  $('.lightbox-zoom-panel', box)?.classList.toggle('lightbox-element-hidden',
+    !isLightboxElementEnabled('zoom') && !isLightboxElementEnabled('fit'));
+  $('.lightbox-slideshow-controls', box)?.classList.toggle('lightbox-element-hidden',
+    !isLightboxElementEnabled('slideshow_interval') && !isLightboxElementEnabled('slideshow_loop'));
+  if (!box.classList.contains('open')) return;
+  updateLightboxHeaderLayout();
+  renderLightboxInfo(state.lightboxPhotos[state.lightboxIndex]);
+}
+
+function renderLightboxSettingsPanel() {
+  return `<section class="card settings-panel settings-panel-lightbox">
+    ${renderSettingsPanelHeader(settingsText('lightbox.title'), settingsText('lightbox.copy'), settingsPanelHeadIconMap.lightbox)}
+    <div class="settings-group settings-lightbox-groups">
+      ${Object.entries(lightboxElementGroups).map(([group, elements]) => `<div class="settings-group settings-lightbox-group" role="group" aria-labelledby="settings-lightbox-group-${group}">
+        <div class="settings-static"><strong class="settings-lightbox-group-header" id="settings-lightbox-group-${group}">${escapeHTML(settingsText(`lightbox.groups.${group}`))}</strong></div>
+        ${Object.keys(elements).map(id => renderSettingsToggle(
+          `settings-lightbox-element-${id}`, settingsText(`lightbox.elements.${id}`), isLightboxElementEnabled(id)
+        )).join('')}
+      </div>`).join('')}
+      <div class="settings-actions settings-actions-fill"><button class="btn" id="settings-lightbox-reset" type="button">${escapeHTML(settingsText('lightbox.reset'))}</button></div>
+    </div>
+  </section>`;
+}
+
+function bindLightboxSettingsPanel(host) {
+  const toggles = Object.values(lightboxElementGroups).flatMap(group => Object.keys(group))
+    .map(id => [id, $(`#settings-lightbox-element-${id}`, host)]);
+  for (const [id, toggle] of toggles) {
+    toggle?.addEventListener('change', () => {
+      const elements = { ...state.serverSettings.lightbox_elements, [id]: toggle.checked };
+      state.serverSettings.lightbox_elements = normalizeLightboxElements(elements);
+      applyLightboxElementVisibility();
+      setSettingsDirty();
+    });
+  }
+  $('#settings-lightbox-reset', host)?.addEventListener('click', () => {
+    if (Object.keys(state.serverSettings.lightbox_elements || {}).length === 0) return;
+    state.serverSettings.lightbox_elements = {};
+    for (const [, toggle] of toggles) if (toggle) toggle.checked = true;
+    applyLightboxElementVisibility();
+    setSettingsDirty();
+  });
+}
+
 function renderSettingsToggle(id, label, checked, description = '', disabled = false) {
   return `<label class="settings-toggle${disabled ? ' settings-toggle-disabled' : ''}" for="${id}"${disabled ? ' aria-disabled="true"' : ''}>
     <span class="settings-toggle-copy">
@@ -10964,6 +11120,7 @@ const settingsPanelHeadIconMap = {
   libraries: 'settingsPanelHeadBlank1',
   batchWorkflow: 'settingsPanelHeadBlank2',
   display: 'settingsPanelHeadBlank3',
+  lightbox: 'settingsPanelHeadLightbox',
   playback: 'settingsPanelHeadBlank4',
   echoFrame: 'settingsPanelHeadEchoFrame',
   experimental: 'settingsPanelHeadBlank5',
@@ -11876,6 +12033,7 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
     </div>
   </section>
 
+  ${renderLightboxSettingsPanel()}
   ${typeof renderEchoFrameSettings === 'function' ? renderEchoFrameSettings() : ''}
   <section class="card settings-panel settings-panel-playback">
     ${renderSettingsPanelHeader(settingsText('sections.playback.title'), settingsText('sections.playback.copy'), settingsPanelHeadIconMap.playback)}
@@ -12200,6 +12358,7 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
     state.serverSettings.low_resource_mode = !!e.target.checked;
     setSettingsDirty();
   });
+  bindLightboxSettingsPanel(host);
   $('#settings-progressive-linear-layer')?.addEventListener('change', e => {
     state.serverSettings.progressive_linear_layer_enabled = !!e.target.checked;
     applyDisplaySettings();
@@ -12794,7 +12953,7 @@ async function renderFavorites() {
   const writable = canWriteMedia();
   $('#topbar-title').textContent = copyText('app.interface.albumFavorites');
   $('#topbar-leading').innerHTML = renderTopbarLeadingGroup([
-    renderTopbarGlassButton({ id: 'download-all-favorites-btn', icon: icons.topbarDownloadFavorites, label: copyText('app.interface.d_5268dbed6c', { v0: (mediaArchiveSaveLabel()) }), variant: 'accent' }),
+    renderTopbarGlassButton({ id: 'download-all-favorites-btn', icon: icons.selectionDownload, label: copyText('app.interface.d_5268dbed6c', { v0: (mediaArchiveSaveLabel()) }), variant: 'accent' }),
   ]);
   $('#topbar-meta').innerHTML = renderSelectionBarMarkup({
     includeDeselectFavorite: false,
@@ -13389,14 +13548,14 @@ function buildExifInfoItems(photo) {
   if (!exif || typeof exif !== 'object') return [];
   const items = [];
   const camera = [compactExifValue(exif.make), compactExifValue(exif.model)].filter(Boolean).join(' ');
-  if (camera) items.push([icons.exifCamera, copyText('app.interface.s_6042a0b155'), camera]);
-  if (compactExifValue(exif.f_number)) items.push([icons.exifAperture, copyText('app.interface.s_dbce052d6a'), formatExifAperture(exif.f_number)]);
-  if (compactExifValue(exif.exposure_time)) items.push([icons.exifShutter, copyText('app.interface.s_328df5535f'), compactExifValue(exif.exposure_time)]);
-  if (Number(exif.iso_speed) > 0) items.push([icons.exifISO, 'ISO', String(Number(exif.iso_speed))]);
-  if (compactExifValue(exif.focal_length)) items.push([icons.exifFocal, copyText('app.interface.s_7bf130cc12'), formatExifFocalLength(exif.focal_length)]);
-  if (Number(exif.orientation) > 0) items.push([icons.exifOrientation, copyText('app.interface.s_a88d531f32'), formatExifOrientation(exif.orientation)]);
+  if (camera) items.push([icons.exifCamera, copyText('app.interface.s_6042a0b155'), camera, 'info_camera']);
+  if (compactExifValue(exif.f_number)) items.push([icons.exifAperture, copyText('app.interface.s_dbce052d6a'), formatExifAperture(exif.f_number), 'info_aperture']);
+  if (compactExifValue(exif.exposure_time)) items.push([icons.exifShutter, copyText('app.interface.s_328df5535f'), compactExifValue(exif.exposure_time), 'info_shutter']);
+  if (Number(exif.iso_speed) > 0) items.push([icons.exifISO, 'ISO', String(Number(exif.iso_speed)), 'info_iso']);
+  if (compactExifValue(exif.focal_length)) items.push([icons.exifFocal, copyText('app.interface.s_7bf130cc12'), formatExifFocalLength(exif.focal_length), 'info_focal']);
+  if (Number(exif.orientation) > 0) items.push([icons.exifOrientation, copyText('app.interface.s_a88d531f32'), formatExifOrientation(exif.orientation), 'info_orientation']);
   const location = formatExifLocation(exif);
-  if (location) items.push([icons.exifGPS, copyText('app.interface.s_88c34452cc'), location]);
+  if (location) items.push([icons.exifGPS, copyText('app.interface.s_88c34452cc'), location, 'info_location']);
   return items;
 }
 
@@ -13515,15 +13674,15 @@ function buildLightboxInfoItems(photo) {
   const weekday = mediaWeekdayIndex(photo.taken_at);
   const dateIcon = weekday ? (icons[`infoDateDay${weekday}`] || icons.infoDate) : icons.infoDate;
   const base = [
-    [isVideo ? icons.mediaVideo : icons.mediaImage, copyText('app.interface.s_e4e46c7235'), window.EchoGalleryLightbox.mediaFormatLabel(photo.original_name, photo.mime_type)],
-    [dateIcon, copyText('app.interface.s_130ac85d9b'), formatMediaDateTime(photo.taken_at)],
-    [icons.infoDimensions, copyText('app.interface.s_94a6711f24'), photo.width && photo.height ? `${photo.width} × ${photo.height}` : ''],
-    [icons.infoSize, copyText('app.interface.s_fd20702c73'), formatSizeMB(photo.size)],
+    [isVideo ? icons.mediaVideo : icons.mediaImage, copyText('app.interface.s_e4e46c7235'), window.EchoGalleryLightbox.mediaFormatLabel(photo.original_name, photo.mime_type), 'info_format'],
+    [dateIcon, copyText('app.interface.s_130ac85d9b'), formatMediaDateTime(photo.taken_at), 'info_captured'],
+    [icons.infoDimensions, copyText('app.interface.s_94a6711f24'), photo.width && photo.height ? `${photo.width} × ${photo.height}` : '', 'info_dimensions'],
+    [icons.infoSize, copyText('app.interface.s_fd20702c73'), formatSizeMB(photo.size), 'info_size'],
   ];
   if (!isVideo) {
     return compactInfoItems([
       ...base.slice(0, -1),
-      [icons.infoRatio, copyText('app.interface.s_f05f921f10'), aspectRatioLabel(photo.width, photo.height)],
+      [icons.infoRatio, copyText('app.interface.s_f05f921f10'), aspectRatioLabel(photo.width, photo.height), 'info_ratio'],
       base[base.length - 1],
       ...buildExifInfoItems(photo),
     ]);
@@ -13534,11 +13693,11 @@ function buildLightboxInfoItems(photo) {
   const danmakuOwner = String(danmakuMetadata?.owner || '').trim();
   const ownerAvatar = safeDanmakuAvatarURL(danmakuMetadata?.owner_avatar);
   return compactInfoItems([
-    ...(danmakuOwner ? [[ownerAvatar ? { avatar: ownerAvatar } : icons.albumCardUser, copyText('app.danmaku.uploader'), danmakuOwner]] : []),
+    ...(danmakuOwner ? [[ownerAvatar ? { avatar: ownerAvatar } : icons.albumCardUser, copyText('app.danmaku.uploader'), danmakuOwner, 'info_uploader']] : []),
     ...base,
-    [icons.exifCamera, copyText('app.interface.s_6042a0b155'), videoCamera],
-    [icons.infoVideoCodec, copyText('app.interface.s_c94faa718a'), formatVideoCodec(videoEXIF.video_codec)],
-    [icons.infoVideoFramerate, copyText('app.interface.s_7757a0dc83'), formatVideoFrameRate(videoEXIF.video_frame_rate)],
+    [icons.exifCamera, copyText('app.interface.s_6042a0b155'), videoCamera, 'info_camera'],
+    [icons.infoVideoCodec, copyText('app.interface.s_c94faa718a'), formatVideoCodec(videoEXIF.video_codec), 'info_codec'],
+    [icons.infoVideoFramerate, copyText('app.interface.s_7757a0dc83'), formatVideoFrameRate(videoEXIF.video_frame_rate), 'info_framerate'],
   ]);
 }
 
@@ -13564,7 +13723,7 @@ function lightboxInfoIconMarkup(icon) {
 function renderLightboxInfo(photo) {
   const target = $('#lb-info');
   if (!target) return;
-  const items = buildLightboxInfoItems(photo);
+  const items = buildLightboxInfoItems(photo).filter(([, , , id]) => isLightboxElementEnabled(id));
   target.innerHTML = items.map(([icon, key, value]) => {
     const displayValue = addPanguSpacing(value);
     return `<div class="lb-info-item" title="${escapeHTML(`${key}: ${displayValue}`)}" aria-label="${escapeHTML(`${key}: ${displayValue}`)}"><span class="lb-info-key">${lightboxInfoIconMarkup(icon)}</span><span class="lb-info-value">${escapeHTML(displayValue)}</span></div>`;
@@ -13639,9 +13798,10 @@ function makePhotoThumb(photo, listRef, opts = {}) {
 
   const isDebugMedia = isRootDebugMedia(photo);
   const thumbListRef = Array.isArray(listRef) ? listRef : [photo];
+  const touchFavoriteBadge = isTouchLikeDevice();
   const favoriteToggle = opts.trashMode || opts.disableFavorite || !canWriteMedia() || isDebugMedia
     ? ''
-    : `<button class="favorite-toggle${photo.is_favorite ? ' active' : ''}${photo.is_super_favorite ? ' super-active' : ''}" type="button" aria-label="${escapeHTML(favoriteLabelForPhoto(photo))}" title="${escapeHTML(favoriteLabelForPhoto(photo))}">${favoriteIconForPhoto(photo)}</button>`;
+    : `<button class="favorite-toggle${touchFavoriteBadge ? ' favorite-toggle-static' : ''}${photo.is_favorite ? ' active' : ''}${photo.is_super_favorite ? ' super-active' : ''}" type="button" aria-label="${escapeHTML(favoriteLabelForPhoto(photo))}" title="${escapeHTML(favoriteLabelForPhoto(photo))}">${favoriteIconForPhoto(photo)}</button>`;
   const mediaDurationBadge = isVideoMedia(photo) ? renderVideoDurationBadge(photo) : '';
   const bookmarkCount = getVideoBookmarkCount(photo);
   const videoBookmarkBadge = bookmarkCount > 0
@@ -13663,7 +13823,7 @@ function makePhotoThumb(photo, listRef, opts = {}) {
     });
   }
   const favoriteEl = div.querySelector('.favorite-toggle');
-  if (favoriteEl) {
+  if (favoriteEl && !touchFavoriteBadge) {
     favoriteEl.addEventListener('click', async e => {
       e.stopPropagation();
       await toggleFavorite(photo);
@@ -14134,7 +14294,7 @@ function syncDanmakuLightboxInfo() {
   if (!photo || !isVideoMedia(photo) || isRootDebugMedia(photo)) return;
   const metadata = danmakuMetadataForPhoto(photo);
   renderLightboxInfo(photo);
-  if (metadata) hydrateDanmakuOwnerForPhoto(photo, metadata);
+  if (metadata && isLightboxElementEnabled('info_uploader')) hydrateDanmakuOwnerForPhoto(photo, metadata);
 }
 
 function hydrateDanmakuOwnerForPhoto(photo, metadata) {
@@ -15158,6 +15318,19 @@ async function setPhotoFavorite(photoId, favorite, superFavorite = false) {
 
 function updateLightboxFavoriteButton(photo) {
   const favoriteBtn = $('#lb-favorite');
+  const activityFavorite = $('#lb-video-activity-favorite');
+  if (activityFavorite) {
+    const showActivityFavorite = !!photo && !!(photo.is_favorite || photo.is_super_favorite);
+    activityFavorite.innerHTML = favoriteIconForPhoto(photo);
+    activityFavorite.classList.remove('media-switch-activity');
+    activityFavorite.classList.toggle('is-favorite', showActivityFavorite);
+    activityFavorite.classList.toggle('hidden', !showActivityFavorite || isRootDebugMedia(photo));
+    activityFavorite.classList.toggle('lightbox-element-hidden', !isLightboxElementEnabled('favorite'));
+    activityFavorite.setAttribute('aria-hidden', showActivityFavorite ? 'false' : 'true');
+    activityFavorite.setAttribute('aria-label', favoriteLabelForPhoto(photo));
+    activityFavorite.setAttribute('aria-pressed', showActivityFavorite ? 'true' : 'false');
+    activityFavorite.title = favoriteLabelForPhoto(photo);
+  }
   if (!favoriteBtn) return;
   favoriteBtn.classList.toggle('hidden', !canWriteMedia() || isRootDebugMedia(photo));
   if (!photo || !canWriteMedia() || isRootDebugMedia(photo)) return;
@@ -15220,6 +15393,8 @@ async function toggleFavorite(photo, { mode = 'click', sourceButton = null } = {
       syncFavoriteButtonState($('#lb-favorite'), knownPhoto, {
         animateIcon: mode === 'hold' && sourceButton && sourceButton.id === 'lb-favorite',
       });
+      updateLightboxFavoriteButton(knownPhoto);
+      showLightboxFavoriteActivity();
     }
     refreshFavoritesAfterChange();
     showToast(favoriteToastForTransition(next, knownPhoto));
@@ -16047,6 +16222,7 @@ async function renderAlbumDetail() {
   const showFolderListing = !showDirectMediaOnly && childAlbums.length > 0;
   const writable = canWriteMedia();
   $('#topbar-title').textContent = albumTitle;
+  $('#topbar-leading').innerHTML = '';
   $('#topbar-meta').innerHTML = showFolderListing
     ? renderAlbumViewModeControl()
     : renderSelectionBarMarkup({
@@ -16990,14 +17166,14 @@ function updateLightboxHeaderLayout() {
     const forceCompact = isMobileLayout() || (isTouchLikeDevice() && currentLightboxViewportOrientation() === 'portrait');
     header.classList.toggle('lightbox-compact-controls', mode >= 3 || forceCompact);
     main.style.maxWidth = '';
+    actions.classList.toggle('lightbox-element-hidden', !Array.from(actions.children).some(node =>
+      getComputedStyle(node).display !== 'none'));
   };
   const constrainTitle = () => {
     const mainRect = main.getBoundingClientRect();
-    const actionRect = actions.getBoundingClientRect();
-    const controlsVisible = getComputedStyle(controls).display !== 'none' && controls.offsetWidth > 0;
-    const controlsRect = controlsVisible ? controls.getBoundingClientRect() : null;
-    const rightBoundary = controlsRect ? controlsRect.left : actionRect.left;
-    const maxWidth = Math.max(0, Math.floor(rightBoundary - mainRect.left - 16));
+    const boundary = [controls, actions].find(node => node.offsetWidth > 0);
+    if (!boundary) return;
+    const maxWidth = Math.max($('#lb-close').offsetWidth, Math.floor(boundary.getBoundingClientRect().left - mainRect.left - 16));
     main.style.maxWidth = `${maxWidth}px`;
   };
   const hasOverlap = () => {
@@ -17146,6 +17322,14 @@ function bindGlobal() {
     void toggleFavorite(state.lightboxPhotos[state.lightboxIndex], {
       mode: 'hold',
       sourceButton: $('#lb-favorite'),
+    });
+  });
+  bindHoldAction($('#lb-video-activity-favorite'), e => {
+    e.preventDefault();
+    e.stopPropagation();
+    void toggleFavorite(state.lightboxPhotos[state.lightboxIndex], {
+      mode: 'hold',
+      sourceButton: $('#lb-video-activity-favorite'),
     });
   });
   bindHoldAction($('#lb-video-bookmark'), e => {
@@ -17325,6 +17509,12 @@ function bindGlobal() {
       touchPlaybackToggle.classList.add('is-pressed');
       setTimeout(() => touchPlaybackToggle.classList.remove('is-pressed'), 170);
       toggleVideoPlayback();
+      return;
+    }
+    if (e.target.closest('#lb-video-activity-favorite')) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCurrentLightboxFavorite();
       return;
     }
     if (e.target.closest('#lb-download')) downloadCurrentPhoto();
@@ -17749,6 +17939,7 @@ async function openLightbox(photos, index, options = {}) {
   resetLightboxTemporaryZoom();
   setLightboxMediaLoading(true);
   lockPageScrollForLightbox();
+  applyLightboxElementVisibility();
   $('#lightbox').classList.add('open');
   const runtime = mediaLoadingRuntime();
   runtime.lastIndex = state.lightboxIndex; runtime.direction = 1;
@@ -17775,6 +17966,8 @@ function closeLightbox() {
   const lightbox = $('#lightbox');
   clearLightboxUiIdleTimer();
   clearTimeout(state.lightboxVideoProgressTimer);
+  clearTimeout(state.lightboxFavoriteActivityTimer);
+  state.lightboxFavoriteActivityTimer = null;
   clearTimeout(state.videoSurfaceTapTimer);
   state.videoProgressScrubPointerId = null;
   state.videoSurfaceLastTap = null;
@@ -17786,6 +17979,7 @@ function closeLightbox() {
   state.lightboxLastPointerType = '';
   $('#lb-video-progress')?.classList.remove('active', 'scrubbing', 'touching');
   $('#lb-touch-playback-toggle')?.classList.remove('active');
+  $('#lb-video-activity-favorite')?.classList.remove('active');
   $('#lb-desktop-playback-toggle')?.classList.remove('active');
   state.lightboxPlaybackToken += 1;
   cancelMediaPrefetch();
@@ -18061,6 +18255,7 @@ async function lbGoTo(index, options = {}) {
   runtime.lastIndex = index;
   state.lightboxSuppressLoading = true;
   state.lightboxIndex = index;
+  showLightboxFavoriteActivity();
   if (state.lightboxReturnView === 'random-album') {
     const photo = state.lightboxPhotos[state.lightboxIndex];
     if (photo && photo.id) state.randomAlbumLastViewedPhotoID = Number(photo.id);
@@ -18267,6 +18462,9 @@ function lbRender(options = {}) {
     }).catch(() => {});
   }
   $('#lb-title').textContent = window.EchoGalleryLightbox.displayFilename(p.original_name);
+  clearTimeout(state.lightboxFavoriteActivityTimer);
+  state.lightboxFavoriteActivityTimer = null;
+  $('#lb-video-activity-favorite')?.classList.remove('active', 'image-activity');
   updateLightboxFavoriteButton(p);
   syncLightboxShareButton();
   updateVideoBookmarkButton(p);

@@ -351,7 +351,8 @@
       "ariaLabel": "Global search",
       "placeholder": "Search filenames, types, or UUIDs",
       "close": "Close",
-      "loadMore": "Load more"
+      "loadMore": "Load more",
+      "bookmarks": "Bookmarks"
     },
     "danmaku": {
       "title": "Match Danmaku for this Movie",
@@ -704,6 +705,49 @@
         "thumbnailDirCopy": "Use a disk with more free space. Takes effect after restart.",
         "trashDir": "Trash directory",
         "trashDirCopy": "Permanently deleted files are moved here"
+      },
+      "lightbox": {
+        "title": "Lightbox customization",
+        "copy": "Choose which controls and information appear in the lightbox.",
+        "reset": "Restore defaults",
+        "groups": {
+          "header": "Header controls",
+          "actions": "Top-right buttons",
+          "playback": "Navigation and playback",
+          "info": "Information pills"
+        },
+        "elements": {
+          "filename": "File name",
+          "zoom": "Zoom slider",
+          "fit": "Fit button",
+          "slideshow_interval": "Slideshow interval",
+          "slideshow_loop": "Slideshow loop",
+          "bookmarks": "Video bookmarks",
+          "favorite": "Favorite",
+          "share": "Share",
+          "more": "More actions",
+          "slideshow": "Start or stop slideshow",
+          "previous": "Previous media",
+          "next": "Next media",
+          "video_progress": "Video progress bar",
+          "touch_playback": "Touch play and pause button",
+          "volume_feedback": "Volume indicator",
+          "info_format": "Format",
+          "info_captured": "Capture date",
+          "info_dimensions": "Dimensions",
+          "info_ratio": "Aspect ratio",
+          "info_size": "File size",
+          "info_camera": "Camera",
+          "info_aperture": "Aperture",
+          "info_shutter": "Shutter speed",
+          "info_iso": "ISO",
+          "info_focal": "Focal length",
+          "info_orientation": "Orientation",
+          "info_location": "Location",
+          "info_uploader": "Danmaku source uploader",
+          "info_codec": "Video codec",
+          "info_framerate": "Frame rate"
+        }
       },
       "playback": {
         "slideshowInterval": "Default slideshow interval",

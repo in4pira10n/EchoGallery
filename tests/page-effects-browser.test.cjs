@@ -19,6 +19,7 @@ const helpers = ['isFolderAlbum','normalizeAlbumPath','folderAlbumPath','albumRe
   'buildAlbumChildrenIndex','clearAlbumChildrenIndex','findAlbumByPath','parentAlbumFor','returnToAlbumParent',
   'makeAlbumCard','openAlbumDetail','albumDetailPillContent','renderAlbumDetail','renderAlbumChildGrid',
   'renderAlbums','renderAlbumGrid','ensureAlbumsLoaded','renderAlbumViewModeControl','renderTopbarLeadingGroup','renderTopbarGlassButton',
+  'renderMediaSortControls','bindMediaSortControls',
   'sanitizeInlineSVGMarkup','sanitizeSVGNode','registerInlineSVGIcon','applyDisplaySettings','normalizeHexColor'];
 const effects = app.slice(app.indexOf('// Page effects are independent'),app.indexOf('// ── 渲染框架'));
 const fixture = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -27,6 +28,7 @@ const fixture = `<!doctype html><meta name="viewport" content="width=device-widt
 <script src="/effects.js"></script><script>
 const $=(s,c=document)=>c.querySelector(s), $$=(s,c=document)=>[...c.querySelectorAll(s)], el=(tag,cls,html='')=>{const n=document.createElement(tag);n.className=cls;n.innerHTML=html;return n};
 let inlineSVGInstance=0;
+let albumContentRevision=0;
 const fallbackIcons={};
 const icons=new Proxy(fallbackIcons, {get:(target,key)=>Reflect.get(target,key) ?? target.fixtureIcon});
 registerInlineSVGIcon('fixtureIcon',${JSON.stringify(fs.readFileSync(path.join(__dirname,'../web/static/svg/album-bold.svg'),'utf8'))});
@@ -41,6 +43,7 @@ const activeLibraryIdentity=s=>s.library,isTouchLikeDevice=()=>matchMedia('(poin
 const canWriteMedia=()=>false,isRootUser=()=>false,isLibraryBuildBlocking=()=>false,smartAlbumDescribeRules=()=>'',navIconMarkup=()=>icons.fixtureIcon;
 const noop=()=>{}, showAlbumContextMenu=noop,addLongPress=noop,setHashView=noop,syncNavActiveView=noop,syncAlbumToolbarLayout=noop,bindAlbumKindFilterControl=noop,bindMediaKindFilterControl=noop,bindSelectionBarHandlers=noop,openCreateAlbumModal=noop,openSmartAlbumModal=noop,renderAlbumDetailBottomActionControls=()=>'',renderSelectionBarMarkup=()=>'',renderAlbumKindFilterControl=()=>'',updateLoadMoreUI=noop,observeLoadMore=noop,maybeLoadMoreImmediately=noop,requestVisibleThumbnailWarmup=noop,focusPendingAlbumPhoto=async()=>{},renderAlbumGroups=noop,loadMoreAlbumBefore=noop,albumUsesManualBeforeLoading=()=>false;
 const disconnectLoadMoreObserver=noop;
+const renderMediaKindFilterControl=()=>'';
 let backCalls=0;
 function switchView(view){state.view=view;return renderAlbums()}
 async function loadMoreAlbumPhotos(){document.querySelector('#album-groups').innerHTML='<div class="photo-grid"><div class="photo-thumb" style="height:220px"><img src="'+videoPosterPlaceholder+'"></div></div>';state.albumHasMore=false}
@@ -144,6 +147,7 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
     panel.remove();return fullWidth;
   })()`),true,'Follow theme fills its settings row');
   await evaluate("document.documentElement.dataset.theme='';scrollTo(0,500);openAlbumDetail(state.albums[0])");
+  assert.equal(await evaluate("document.querySelector('#topbar-leading').childElementCount"),0,'album details clear the previous topbar action');
   await evaluate('scrollTo(0,300);openAlbumDetail(state.albums.find(a=>a.id===201))');
   await evaluate('pointer("pointerdown",30);pointer("pointermove",120)');
   assert.equal(await evaluate('document.documentElement.classList.contains("page-back-swiping")'),true);

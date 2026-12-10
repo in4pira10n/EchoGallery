@@ -131,6 +131,7 @@ type settingsResponse struct {
 	ContinueLastVideoPosition     bool                         `json:"continue_last_video_position"`
 	WarmEnabled                   bool                         `json:"warm_enabled"`
 	LightboxUIIdleSeconds         int                          `json:"lightbox_ui_idle_seconds"`
+	LightboxElements              map[string]bool              `json:"lightbox_elements,omitempty"`
 	ThrottledVideoSeek            bool                         `json:"throttled_video_seek"`
 	VideoSeekThrottleMS           int                          `json:"video_seek_throttle_ms"`
 	VideoVolumeMinPercent         int                          `json:"video_volume_min_percent"`
@@ -178,6 +179,7 @@ type settingsUpdateRequest struct {
 	ContinueLastVideoPosition     bool                         `json:"continue_last_video_position"`
 	WarmEnabled                   bool                         `json:"warm_enabled"`
 	LightboxUIIdleSeconds         int                          `json:"lightbox_ui_idle_seconds"`
+	LightboxElements              map[string]bool              `json:"lightbox_elements,omitempty"`
 	ThrottledVideoSeek            bool                         `json:"throttled_video_seek"`
 	VideoSeekThrottleMS           int                          `json:"video_seek_throttle_ms"`
 	VideoVolumeMinPercent         int                          `json:"video_volume_min_percent"`
@@ -426,6 +428,7 @@ func buildSettingsResponseWithLibraryDetails(cfg *config.Config, profile *config
 		ContinueLastVideoPosition:     profile.Preferences.ContinueLastVideoPosition,
 		WarmEnabled:                   profile.Preferences.WarmEnabled,
 		LightboxUIIdleSeconds:         profile.Preferences.LightboxUIIdleSeconds,
+		LightboxElements:              profile.Preferences.LightboxElements,
 		ThrottledVideoSeek:            profile.Preferences.ThrottledVideoSeek,
 		VideoSeekThrottleMS:           profile.Preferences.VideoSeekThrottleMS,
 		VideoVolumeMinPercent:         profile.Preferences.VideoVolumeMinPercent,
@@ -1261,6 +1264,11 @@ func handleUpdateSettings(cfg *config.Config, hooks LibraryAvailabilityHooks) gi
 		nextProfile.Preferences.ProgressiveLinearLayerEnabled = prevProfile.Preferences.ProgressiveLinearLayerEnabled
 		nextProfile.Preferences.ProgressiveLinearLayerColor = prevProfile.Preferences.ProgressiveLinearLayerColor
 		nextProfile.Preferences.ProgressiveLayerDarkColor = prevProfile.Preferences.ProgressiveLayerDarkColor
+		// Omitted settings from an older client keep the user's choices; {} restores defaults.
+		nextProfile.Preferences.LightboxElements = req.LightboxElements
+		if req.LightboxElements == nil {
+			nextProfile.Preferences.LightboxElements = prevProfile.Preferences.LightboxElements
+		}
 		nextProfile.Preferences.SubtitleBottomOffset = prevProfile.Preferences.SubtitleBottomOffset
 		if req.SubtitleBottomOffset != nil {
 			nextProfile.Preferences.SubtitleBottomOffset = *req.SubtitleBottomOffset

@@ -150,6 +150,7 @@
     const share = isShare ? '' : `<button class="btn-icon${canManageShareLinks ? '' : ' hidden'}" id="lb-share" title="${copyText('share')}" aria-label="${copyText('share')}">${icons.share || ''}</button>`;
     const more = isShare ? '' : `<button class="btn-icon" id="lb-more" title="${copyText('more')}" aria-label="${copyText('more')}">${icons.more || ''}</button>`;
     const slideshowToggle = isShare ? '' : `<button class="btn-icon lightbox-play-btn" id="lb-slideshow-toggle"><span class="lightbox-play-icon"></span></button>`;
+    const activityFavorite = isShare ? '' : `<button class="lightbox-activity-favorite" id="lb-video-activity-favorite" type="button" aria-label="${copyText('favorite')}" title="${copyText('favorite')}" aria-hidden="true">${icons.favorite || ''}</button>`;
     const download = isShare ? `<a class="btn-icon hidden" id="lb-download" href="#" aria-label="${copyText('download')}" title="${copyText('download')}" download></a>` : '';
     const slideshowClass = `lightbox-control-pill lightbox-slideshow-controls${isShare ? ' hidden' : ''}`;
     const imgStyle = isShare ? ' style="display:block"' : '';
@@ -187,6 +188,7 @@
       ${download}
     </div>
   </div>
+  ${activityFavorite}
   <div class="lightbox-body"${bodyID}>
     <div class="lightbox-loading${isShare ? ' show' : ''}" id="lb-loading"><div class="spinner"></div><span>${isShare ? copyText('loading') : copyText('mediaLoading')}</span></div>
     <div class="lightbox-media-frame" id="lb-frame">

@@ -84,6 +84,7 @@
   --lightbox-press-transition: transform .42s cubic-bezier(.16, 1.45, .32, 1);
   --lightbox-press-active-transition: transform .22s cubic-bezier(.2, .8, .2, 1);
   --lightbox-progress-transition: .32s cubic-bezier(.22, 1, .36, 1);
+  --album-toolbar-gap: 16px;
   --settings-editor-surface: color-mix(in srgb, var(--card) 97%, var(--bg2) 3%);
   --settings-editor-surface-strong: color-mix(in srgb, var(--card) 94%, var(--bg2) 44%);
   --settings-editor-text: color-mix(in srgb, var(--text) 90%, #ffffff 10%);
@@ -1003,12 +1004,6 @@ body:has(#album-child-wrap .album-grid) .content {
   background: transparent;
   color: var(--nav-text-muted);
   cursor: pointer;
-  transition: background .15s ease, color .15s ease;
-}
-
-.album-detail-back-btn:hover {
-  color: var(--nav-text);
-  background: color-mix(in srgb, var(--accent) 36%, rgba(255, 255, 255, .18));
 }
 
 .album-detail-back-btn svg {
@@ -1030,7 +1025,7 @@ body:has(#album-child-wrap .album-grid) .content {
 }
 
 .album-detail-bottom-controls {
-  --album-detail-bottom-gap: 16px;
+  --album-detail-bottom-gap: var(--album-toolbar-gap);
   --album-detail-side-inset: calc(32px + 52px + 20px);
   position: fixed;
   left: 50%;
@@ -1639,6 +1634,11 @@ html.fixed-touch-grid .photo-grid {
     drop-shadow(0 2px 4px rgba(0, 0, 0, 0.44)) drop-shadow(0 0 12px color-mix(in srgb, var(--accent-soft) 60%, rgba(255, 214, 107, .44)));
 }
 
+.photo-thumb .favorite-toggle-static {
+  pointer-events: none;
+  cursor: default;
+}
+
 .photo-thumb .check svg,
 .photo-thumb .favorite-toggle svg {
   width: var(--thumb-overlay-icon-size);
@@ -1668,6 +1668,11 @@ html.fixed-touch-grid .photo-grid {
   .photo-thumb:hover .favorite-toggle.active {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .photo-thumb .favorite-toggle.favorite-toggle-static,
+  .photo-thumb .favorite-toggle.favorite-toggle-static.active {
+    pointer-events: none;
   }
 }
 
@@ -2465,7 +2470,7 @@ body.selection-mode .date-select-all {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-right: 12px;
+  padding-right: 2px;
   font-weight: 600;
   cursor: text;
   -webkit-touch-callout: default;
@@ -2531,6 +2536,15 @@ body.selection-mode .date-select-all {
   max-width: none;
   flex: 0 0 auto;
   padding: 4px;
+}
+
+.lightbox .lightbox-element-hidden,
+.lightbox:not(.is-share-lightbox) .lightbox-info:empty {
+  display: none !important;
+}
+
+.lightbox-header-main:has(> #lb-title.lightbox-element-hidden) {
+  padding-inline-end: 4px;
 }
 
 .lightbox-header.lightbox-hide-slideshow-controls .lightbox-slideshow-controls {
@@ -2622,6 +2636,79 @@ body.selection-mode .date-select-all {
   flex: 0 0 20px;
 }
 
+.lightbox-activity-favorite {
+  position: fixed;
+  top: max(20px, env(safe-area-inset-top));
+  right: max(24px, env(safe-area-inset-right));
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(.96);
+  transition:
+    opacity .24s cubic-bezier(.22, 1, .36, 1),
+    transform .34s cubic-bezier(.22, 1, .36, 1),
+    visibility .24s linear;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lightbox-activity-favorite svg {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, .72));
+  pointer-events: none;
+}
+
+.lightbox-activity-favorite svg path {
+  fill: #fff;
+}
+
+.lightbox-activity-favorite.is-favorite.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+}
+
+.lightbox-activity-favorite.media-switch-activity.is-favorite {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+  transform: scale(1);
+}
+
+.lightbox-activity-favorite:active {
+  transform: scale(.94);
+}
+
+.lightbox-activity-favorite:focus,
+.lightbox-activity-favorite:focus-visible {
+  outline: 0;
+}
+
+.lightbox:not(.ui-idle) .lightbox-activity-favorite.is-favorite.active {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.lightbox:not(.ui-idle) .lightbox-activity-favorite.media-switch-activity.is-favorite {
+  opacity: 1;
+  visibility: visible;
+}
+
+.album-detail-back-btn svg,
 .lightbox button svg,
 .lightbox button .lightbox-bookmark-slot,
 .lightbox button .lb-info-key,
@@ -2633,6 +2720,7 @@ body.selection-mode .date-select-all {
   will-change: transform;
 }
 
+.album-detail-back-btn:active svg,
 .lightbox button:active svg,
 .lightbox button.is-pressed svg,
 .lightbox button:active .lightbox-bookmark-slot,
@@ -3449,7 +3537,7 @@ body.selection-mode .date-select-all {
   transform: translateY(0);
 }
 
-.lightbox.ui-hidden-by-shortcut :is(.lightbox-header, .lightbox-info, .lb-nav, .lightbox-video-progress, .lb-touch-playback-toggle, .lightbox-volume-feedback) {
+.lightbox.ui-hidden-by-shortcut :is(.lightbox-header, .lightbox-info, .lb-nav, .lightbox-video-progress, .lb-touch-playback-toggle, .lightbox-volume-feedback, .lightbox-activity-favorite) {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -4064,7 +4152,7 @@ body.selection-mode .date-select-all {
 
   .lb-info-item {
     max-width: min(72vw, 280px);
-    padding: 5px 9px;
+    padding: 4px 12px;
   }
 }
 
@@ -5332,7 +5420,7 @@ html.echo-frame-open { overflow: hidden; }
   z-index: 39;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--album-toolbar-gap);
   min-width: 0;
   min-height: 52px;
   width: max-content;
@@ -6419,6 +6507,53 @@ html.echo-frame-open { overflow: hidden; }
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%)));
   gap: 14px;
   align-items: stretch;
+}
+
+.settings-lightbox-groups {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.settings-lightbox-groups.is-collapsed {
+  visibility: hidden;
+}
+
+.settings-lightbox-group {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding-top: 0;
+}
+
+.settings-lightbox-group:has(+ .settings-lightbox-group) {
+  padding-bottom: 16px;
+}
+
+.settings-lightbox-group + .settings-lightbox-group {
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 54%, transparent);
+}
+
+.settings-lightbox-group .settings-toggle {
+  grid-column: 1 / -1;
+  min-height: 48px;
+  border-bottom: 0;
+  padding-block: 0;
+}
+
+.settings-lightbox-group > .settings-static {
+  padding: 0 0 12px;
+}
+
+.settings-lightbox-group-header {
+  font-weight: 680;
+}
+
+.settings-panel-lightbox .settings-toggle-title {
+  font-weight: 400;
+}
+
+.settings-panel-lightbox .settings-actions {
+  margin-top: 16px;
 }
 
 .settings-group-pwa {

@@ -2915,12 +2915,13 @@ func handleSearchMedia(cfg *config.Config, registrar videoRegistrar) gin.Handler
 			limit = 60
 		}
 		page, err := registrar.SearchMedia(storage.SearchPhotosParams{
-			UserID:       userID,
-			Query:        query,
-			Cursor:       c.Query("cursor"),
-			Limit:        limit,
-			MediaKind:    mediaSearchKind(c),
-			OnlyFavorite: mediaSearchFavorite(c),
+			UserID:        userID,
+			Query:         query,
+			Cursor:        c.Query("cursor"),
+			Limit:         limit,
+			MediaKind:     mediaSearchKind(c),
+			OnlyFavorite:  mediaSearchFavorite(c),
+			OnlyBookmarks: c.Query("bookmarks") == "1",
 		})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

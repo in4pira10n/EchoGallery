@@ -75,6 +75,7 @@ type Preferences struct {
 	ContinueLastVideoPosition     bool                  `json:"continue_last_video_position"`
 	WarmEnabled                   bool                  `json:"warm_enabled"`
 	LightboxUIIdleSeconds         int                   `json:"lightbox_ui_idle_seconds"`
+	LightboxElements              map[string]bool       `json:"lightbox_elements,omitempty"`
 	ThrottledVideoSeek            bool                  `json:"throttled_video_seek"`
 	VideoSeekThrottleMS           int                   `json:"video_seek_throttle_ms"`
 	VideoVolumeMinPercent         int                   `json:"video_volume_min_percent"`

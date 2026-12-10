@@ -1059,14 +1059,29 @@ func (s *DB) SearchPhotos(params storage.SearchPhotosParams) (*storage.PhotoPage
 		original_name LIKE ? ESCAPE '\' OR
 		uuid LIKE ? ESCAPE '\' OR
 		mime_type LIKE ? ESCAPE '\' OR
-		media_kind LIKE ? ESCAPE '\'
+		media_kind LIKE ? ESCAPE '\' OR
+		EXISTS (
+			SELECT 1 FROM video_playback_preferences vpp
+			WHERE vpp.photo_id = photos.id AND vpp.bookmarks_json LIKE ? ESCAPE '\'
+		)
 	)`
-	args := []interface{}{params.UserID, pattern, pattern, pattern, pattern}
-	if canUsePhotoSearchIndex(query) {
-		where = `uploaded_by = ? AND deleted_at IS NULL AND id IN (
-			SELECT rowid FROM photos_search WHERE photos_search MATCH ?
+	args := []interface{}{params.UserID, pattern, pattern, pattern, pattern, pattern}
+	if params.OnlyBookmarks {
+		where = `uploaded_by = ? AND deleted_at IS NULL AND media_kind = 'video' AND EXISTS (
+			SELECT 1 FROM video_playback_preferences vpp
+			WHERE vpp.photo_id = photos.id AND vpp.bookmarks_json LIKE ? ESCAPE '\'
 		)`
-		args = []interface{}{params.UserID, photoSearchMatch(query)}
+		args = []interface{}{params.UserID, pattern}
+	} else if canUsePhotoSearchIndex(query) {
+		where = `uploaded_by = ? AND deleted_at IS NULL AND (
+			id IN (
+				SELECT rowid FROM photos_search WHERE photos_search MATCH ?
+			) OR EXISTS (
+			SELECT 1 FROM video_playback_preferences vpp
+			WHERE vpp.photo_id = photos.id AND vpp.bookmarks_json LIKE ? ESCAPE '\'
+			)
+		)`
+		args = []interface{}{params.UserID, photoSearchMatch(query), pattern}
 	}
 	if params.MediaKind != "" {
 		where += " AND media_kind = ?"

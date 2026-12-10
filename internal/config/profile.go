@@ -454,6 +454,7 @@ func (p *Profile) applyDefaults(fallback *Config) {
 	if p.Preferences.VideoVolumeMaxPercent < p.Preferences.VideoVolumeMinPercent {
 		p.Preferences.VideoVolumeMaxPercent = p.Preferences.VideoVolumeMinPercent
 	}
+	p.Preferences.LightboxElements = normalizeLightboxElements(p.Preferences.LightboxElements)
 	p.Preferences.SubtitleBottomOffset = normalizeSubtitleBottomOffset(&p.Preferences.SubtitleBottomOffset)
 	if p.Preferences.SubtitleFontSize < 50 || p.Preferences.SubtitleFontSize > 200 {
 		p.Preferences.SubtitleFontSize = 100
