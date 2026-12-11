@@ -19,7 +19,7 @@ type scanMediaEntry struct {
 }
 
 func isScanMedia(d fs.DirEntry) bool {
-	return !strings.HasPrefix(d.Name(), ".") && d.Type().IsRegular() && (imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(d.Name())] || media.IsSupportedVideoFilename(d.Name()))
+	return !strings.HasPrefix(d.Name(), ".") && d.Type().IsRegular() && (imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(d.Name())] || media.IsSupportedVideoFilename(d.Name()) || media.IsPDF(d.Name()))
 }
 
 // A single SMB enumeration supplies both the v2 snapshot and import candidates.

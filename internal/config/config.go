@@ -877,7 +877,7 @@ func (c *Config) applyMissingDefaults(probe configDefaultsProbe) {
 		c.Preferences.ExperimentalPrefetchNeighbors = true
 	}
 	if probe.Preferences.ContinueLastVideoPosition == nil {
-		c.Preferences.ContinueLastVideoPosition = true
+		c.Preferences.ContinueLastVideoPosition = false
 	}
 	if probe.Preferences.WarmEnabled == nil {
 		c.Preferences.WarmEnabled = true

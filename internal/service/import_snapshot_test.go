@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"echogallery/internal/storage"
 )
 
 func TestIncrementalSnapshotRemainsReusableAfterRootChanges(t *testing.T) {
@@ -96,6 +98,35 @@ func TestLegacyV2SnapshotSkipsUnchangedLibraryButDetectsNewDirectories(t *testin
 	}
 	if needs, err := svc.NeedsLibraryBuild(context.Background()); err != nil || !needs {
 		t.Fatalf("new directory must still be detected with unchanged mtime: needs=%v err=%v", needs, err)
+	}
+}
+
+func TestLegacySnapshotDetectsPreviouslyUnsupportedPDFWithoutVersionChange(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "photo.jpg"), []byte("jpg"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyEntries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := &storage.LibraryScanSnapshot{
+		Version:              2,
+		DirectoryMediaCounts: map[string]int{".": 1},
+		DirectoryEntryHashes: map[string]string{".": hashDirectoryEntries(legacyEntries)},
+	}
+	if err := os.WriteFile(filepath.Join(root, "book.pdf"), []byte("pdf"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	currentEntries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if libraryDirectoryEntriesMatch(snapshot, ".", currentEntries) {
+		t.Fatal("legacy snapshot should detect the new PDF as a local directory delta")
+	}
+	if snapshot.Version != 2 {
+		t.Fatalf("PDF detection must not change the snapshot version: %d", snapshot.Version)
 	}
 }
 

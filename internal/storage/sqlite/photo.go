@@ -230,6 +230,9 @@ func scanPhotoRecord(row interface{ Scan(...interface{}) error }, extra ...any) 
 		p.DeletedBy = &deletedBy.Int64
 	}
 	applyPhotoEXIFJSON(&p, exifJSON)
+	if p.EXIF != nil {
+		p.PageCount = p.EXIF.PDFPageCount
+	}
 	if conversionErr != nil {
 		return &p, &invalidMediaRowError{id: p.ID, cause: conversionErr}
 	}
@@ -352,7 +355,7 @@ func (s *DB) attachSharedPlaybackMetadata(photos []*storage.Photo) error {
 	ids := make([]int64, 0, len(photos))
 	index := make(map[int64]*storage.Photo, len(photos))
 	for _, photo := range photos {
-		if photo == nil || photo.ID <= 0 || photo.MediaKind != storage.MediaKindVideo {
+		if photo == nil || photo.ID <= 0 || photo.MediaKind != storage.MediaKindVideo && photo.MediaKind != storage.MediaKindBook {
 			continue
 		}
 		if _, exists := index[photo.ID]; exists {
@@ -371,7 +374,7 @@ func (s *DB) attachSharedPlaybackMetadata(photos []*storage.Photo) error {
 		args = append(args, id)
 	}
 	rows, err := s.db.Query(`
-		SELECT photo_id, resume_time, bookmarks_json
+		SELECT photo_id, resume_time, bookmarks_json, reading_page
 		FROM video_playback_preferences
 		WHERE photo_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
@@ -384,16 +387,21 @@ func (s *DB) attachSharedPlaybackMetadata(photos []*storage.Photo) error {
 			photoID      int64
 			resumeTime   int64
 			bookmarksRaw string
+			readingPage  int
 		)
-		if err := rows.Scan(&photoID, &resumeTime, &bookmarksRaw); err != nil {
+		if err := rows.Scan(&photoID, &resumeTime, &bookmarksRaw, &readingPage); err != nil {
 			return err
 		}
 		photo := index[photoID]
 		if photo == nil {
 			continue
 		}
-		photo.VideoResumeTime = resumeTime
-		photo.VideoBookmarkCount = len(decodePlaybackBookmarks(bookmarksRaw))
+		if photo.MediaKind == storage.MediaKindVideo {
+			photo.VideoResumeTime = resumeTime
+			photo.VideoBookmarkCount = len(decodePlaybackBookmarks(bookmarksRaw))
+		} else {
+			photo.ReadingPage = readingPage
+		}
 	}
 	return rows.Err()
 }

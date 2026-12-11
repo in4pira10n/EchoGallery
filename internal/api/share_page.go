@@ -24,6 +24,7 @@ const sharePageHTML = `<!doctype html>
 </script>
 <div id="share-root"></div>
 <script src="/static/lightbox.js?v={{ASSET_VERSION}}"></script>
+<script src="/static/pdf-reader.js?v={{ASSET_VERSION}}"></script>
 <script>
 (function() {
   var token = location.pathname.split('/').pop();

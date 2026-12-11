@@ -746,7 +746,15 @@
           "info_location": "Location",
           "info_uploader": "Danmaku source uploader",
           "info_codec": "Video codec",
-          "info_framerate": "Frame rate"
+          "info_framerate": "Frame rate",
+          "info_pdf_pages": "PDF page count",
+          "info_pdf_title": "Book title",
+          "info_pdf_author": "Book author",
+          "info_pdf_subject": "Book subject",
+          "info_pdf_keywords": "Book keywords",
+          "info_pdf_created": "Document creation date",
+          "info_pdf_creator": "Document creator",
+          "info_pdf_producer": "PDF producer"
         }
       },
       "playback": {
@@ -765,7 +773,7 @@
         "autoplayNext": "Autoplay the next video after playback ends",
         "videoSectionMin": "Video section threshold",
         "minutes": "{count} minutes",
-        "continueLastPosition": "Resume from the last position",
+        "continueLastPosition": "Save viewing progress",
         "prefetchNeighbors": "Preload adjacent media",
         "subtitlesTitle": "Subtitles",
         "subtitlesCopy": "SRT subtitles are converted to a local WebVTT cache. Original media is unchanged.",
@@ -1051,6 +1059,18 @@
       "enter": "Enter"
     },
     "lightbox": {
+      "pdfPreviousPage": "Previous PDF page",
+      "pdfNextPage": "Next PDF page",
+      "pdfLoadFailed": "Could not open this PDF.",
+      "pdfPages": "Pages",
+      "pdfPagesCount": "{count} pages",
+      "pdfTitle": "Title",
+      "pdfAuthor": "Author",
+      "pdfSubject": "Subject",
+      "pdfKeywords": "Keywords",
+      "pdfCreated": "Created",
+      "pdfCreator": "Creator",
+      "pdfProducer": "Producer",
       "switchAudioTrack": "Switch audio track",
       "audioTrackPreparing": "Preparing the audio track. Playback continues while the cache is generated…",
       "audioTrackToolsRequired": "Audio-track switching requires FFmpeg and FFprobe on the server.",
@@ -1086,6 +1106,7 @@
       "format": "Format",
       "video": "Videos",
       "image": "Image",
+      "book": "Books",
       "takenAt": "Captured",
       "dimensions": "尺寸",
       "aspectRatio": "Aspect ratio (approx.)",

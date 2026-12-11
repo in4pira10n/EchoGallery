@@ -422,7 +422,7 @@ func (s *PhotoService) runThumbnailBuildWorker(ctx context.Context, task *thumbn
 			if job.photo == nil {
 				continue
 			}
-			if err := s.generateThumbnailForPhotoTier(job.photo, job.tier); err != nil {
+			if err := s.generateThumbnailForPhotoTierContext(ctx, job.photo, job.tier); err != nil {
 				log.Printf("Skipping thumbnail for media %d (%s): %v", job.photo.ID, job.photo.OriginalName, err)
 				label := thumbnailBuildTierLabel(job.tier)
 				task.incrementFailed(label)

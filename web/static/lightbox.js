@@ -3,6 +3,7 @@
     download: 'download.svg',
     video: 'media-video.svg',
     image: 'media-image.svg',
+    book: 'media-book.svg',
     date: 'info-date.svg',
     dimensions: 'info-dimensions.svg',
     fileSize: 'info-size.svg',
@@ -194,6 +195,7 @@
     <div class="lightbox-media-frame" id="lb-frame">
       <img class="lightbox-img${isShare ? ' hidden' : ''}" id="lb-img" src="" alt="" draggable="false"${imgStyle}>
       <video class="lightbox-video hidden" id="lb-video" ${isShare ? 'controls ' : ''}playsinline preload="metadata"></video>
+      <div class="pdf-reader hidden" id="lb-pdf-reader"></div>
     </div>
     <div class="lightbox-swipe-strip" id="lb-swipe-strip" aria-hidden="true">
       <div class="lightbox-swipe-divider" aria-hidden="true"></div>
@@ -240,10 +242,15 @@
       byID('lb-download')?.classList.add('hidden');
       byID('lb-img')?.classList.add('hidden');
       byID('lb-video')?.classList.add('hidden');
+      byID('lb-pdf-reader')?.classList.add('hidden');
+      window.EchoGalleryPDFReader?.hide();
+      byID('lightbox')?.classList.remove('lightbox-pdf-open');
       if (byID('lb-info')) byID('lb-info').innerHTML = '';
       byID('lb-loading')?.classList.add('show');
       const label = document.querySelector('#lb-loading span');
       if (label) label.textContent = text || copyText('loading');
+      const spinner = document.querySelector('#lb-loading .spinner');
+      if (spinner) spinner.hidden = false;
     }
 
     function cssPx(value) {
@@ -368,6 +375,9 @@
       const url = mediaUrl(item);
       const name = item.original_name || item.target_original_name || 'shared-media';
       const isVideo = item.media_kind === 'video' || item.target_media_kind === 'video';
+      const isBook = item.media_kind === 'book' || item.target_media_kind === 'book'
+        || item.mime_type === 'application/pdf' || item.target_mime_type === 'application/pdf';
+      byID('lightbox')?.classList.toggle('lightbox-pdf-open', isBook);
       const img = byID('lb-img');
       const video = byID('lb-video');
       const frame = byID('lb-frame');
@@ -383,6 +393,8 @@
       });
       img?.classList.toggle('hidden', isVideo);
       video?.classList.toggle('hidden', !isVideo);
+      byID('lb-pdf-reader')?.classList.toggle('hidden', !isBook);
+      if (!isBook) window.EchoGalleryPDFReader?.hide();
       if (isVideo) {
         img?.removeAttribute('src');
         video.onloadedmetadata = () => applyFit();
@@ -391,6 +403,37 @@
           applyFit();
         };
         video.src = url;
+      } else if (isBook) {
+        img?.classList.add('hidden');
+        byID('lb-loading')?.classList.add('show');
+        video?.pause();
+        video?.removeAttribute('src');
+        video?.load();
+        const metadata = item.exif || item.target_exif || {};
+        const pages = Number(item.page_count || item.target_page_count || metadata.pdf_page_count) || 0;
+        window.EchoGalleryPDFReader?.load(byID('lb-pdf-reader'), url, {
+          previousLabel: copyText('pdfPreviousPage'),
+          nextLabel: copyText('pdfNextPage'),
+        }).then(pageCount => {
+          byID('lb-loading')?.classList.remove('show');
+          if (pageCount > 0) item.page_count = pageCount;
+          byID('lb-info').innerHTML = renderInfoItems([
+            [icons.book || icons.image, copyText('format'), 'PDF'],
+            [icons.dimensions, copyText('pdfPages'), (pageCount || pages) ? copyText('pdfPagesCount', { count: pageCount || pages }) : ''],
+            [icons.date, copyText('pdfTitle'), metadata.pdf_title],
+            [icons.image, copyText('pdfAuthor'), metadata.pdf_author],
+            [icons.dimensions, copyText('pdfSubject'), metadata.pdf_subject],
+            [icons.date, copyText('pdfCreated'), metadata.pdf_creation_date],
+            [icons.dimensions, copyText('pdfKeywords'), metadata.pdf_keywords],
+            [icons.fileSize, copyText('sizeMB'), formatSizeMB(item.size || item.target_size)],
+          ]);
+        }).catch(() => {
+          byID('lb-loading')?.classList.add('show');
+          const label = document.querySelector('#lb-loading span');
+          if (label) label.textContent = copyText('pdfLoadFailed');
+          const spinner = document.querySelector('#lb-loading .spinner');
+          if (spinner) spinner.hidden = true;
+        });
       } else {
         video?.pause();
         video?.removeAttribute('src');
@@ -409,14 +452,14 @@
         }
       }
       byID('lb-title').textContent = displayFilename(name);
-      byID('lb-info').innerHTML = renderInfoItems([
+      if (!isBook) byID('lb-info').innerHTML = renderInfoItems([
         [isVideo ? icons.video : icons.image, copyText('format'), mediaFormatLabel(name, item.mime_type || item.target_mime_type)],
         [icons.date, copyText('takenAt'), formatMediaDateTime(item.taken_at || item.created_at)],
         [icons.dimensions, copyText('dimensions'), item.width && item.height ? `${item.width} × ${item.height}` : ''],
         [icons.dimensions, copyText('aspectRatio'), isVideo ? '' : aspectRatioLabel(item.width, item.height)],
         [icons.fileSize, copyText('sizeMB'), formatSizeMB(item.size)],
       ]);
-      applyFit();
+      if (!isBook) applyFit();
       updateDownload(item);
       byID('lb-prev')?.classList.toggle('hidden', !albumMode || currentIndex === 0);
       byID('lb-next')?.classList.toggle('hidden', !albumMode || currentIndex === currentItems.length - 1);
@@ -424,9 +467,10 @@
 
     function renderAlbum(items) {
       byID('lightbox')?.classList.remove('ui-hidden-by-shortcut');
+      byID('lightbox')?.classList.remove('lightbox-pdf-open');
       albumMode = true;
       currentItems = items || [];
-      ['lb-download', 'lb-prev', 'lb-next', 'lb-img', 'lb-video'].forEach(id => byID(id)?.classList.add('hidden'));
+      ['lb-download', 'lb-prev', 'lb-next', 'lb-img', 'lb-video', 'lb-pdf-reader'].forEach(id => byID(id)?.classList.add('hidden'));
       byID('lb-title').textContent = copyText('sharedAlbum');
       byID('lb-info').innerHTML = '';
       byID('lb-loading')?.classList.remove('show');
@@ -448,7 +492,9 @@
         const url = mediaUrl(item);
         button.innerHTML = item.media_kind === 'video'
           ? `<video muted playsinline preload="metadata" src="${url}"></video><span class="media-duration-badge">${icons.video || ''}</span>`
-          : `<img loading="lazy" src="${url}" alt="${escapeHTML(item.original_name || 'shared-media')}">`;
+          : item.media_kind === 'book' || item.mime_type === 'application/pdf'
+            ? `<span class="shared-book-cover">${icons.book || icons.image || 'PDF'}</span><span class="media-duration-badge">${Number(item.page_count || item.exif?.pdf_page_count) || ''}</span>`
+            : `<img loading="lazy" src="${url}" alt="${escapeHTML(item.original_name || 'shared-media')}">`;
         button.onclick = () => showItem(index);
         grid.appendChild(button);
       });
@@ -475,6 +521,8 @@
             width: link.target_width,
             height: link.target_height,
             duration_ms: link.target_duration_ms,
+            page_count: link.target_page_count,
+            exif: link.target_exif,
             taken_at: link.target_taken_at,
             download_url: `/s/${token}/download`,
           }];
@@ -545,7 +593,8 @@
         if (!event.touches || event.touches.length < 2 || byID('share-grid')) return;
         const item = currentItems[currentIndex] || {};
         const isVideo = item.media_kind === 'video' || item.target_media_kind === 'video';
-        if (isVideo) return;
+        const isBook = item.media_kind === 'book' || item.target_media_kind === 'book' || item.mime_type === 'application/pdf';
+        if (isVideo || isBook) return;
         const img = byID('lb-img');
         const distance = touchDistance(event.touches);
         if (!img || distance <= 0) return;

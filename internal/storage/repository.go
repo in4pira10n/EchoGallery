@@ -45,6 +45,7 @@ type Repository interface {
 
 	// UpsertVideoPlaybackPreference 保存单个视频的播放偏好。
 	UpsertVideoPlaybackPreference(photoID int64, userID int64, volume float64, muted bool, resumeTime int64, bookmarks []VideoPlaybackBookmark, audioTrack ...*VideoAudioTrackPreference) (*VideoPlaybackPreference, error)
+	SaveBookReadingPage(photoID int64, page int) error
 
 	// ListPhotos 查询用户图片（时间线，游标分页，不包含已删除）
 	ListPhotos(params ListPhotosParams) (*PhotoPage, error)

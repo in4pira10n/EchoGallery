@@ -275,6 +275,9 @@ func (s *DB) migrate() error {
 	if err := s.ensureColumn("video_playback_preferences", "audio_track_json", `ALTER TABLE video_playback_preferences ADD COLUMN audio_track_json TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("video_playback_preferences", "reading_page", `ALTER TABLE video_playback_preferences ADD COLUMN reading_page INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	if err := s.ensurePhotoSearchIndex(); err != nil {
 		return err
 	}

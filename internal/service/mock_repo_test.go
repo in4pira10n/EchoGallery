@@ -169,6 +169,17 @@ func (m *mockRepo) UpsertVideoPlaybackPreference(photoID int64, userID int64, vo
 	return pref, nil
 }
 
+func (m *mockRepo) SaveBookReadingPage(photoID int64, page int) error {
+	key := fmt.Sprintf("%d:1", photoID)
+	pref := m.playbackPrefs[key]
+	if pref == nil {
+		pref = &storage.VideoPlaybackPreference{PhotoID: photoID, Volume: 1}
+		m.playbackPrefs[key] = pref
+	}
+	pref.ReadingPage = page
+	return nil
+}
+
 func (m *mockRepo) ListPhotos(params storage.ListPhotosParams) (*storage.PhotoPage, error) {
 	var photos []*storage.Photo
 	for _, p := range m.photos {

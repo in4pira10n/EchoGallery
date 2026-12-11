@@ -324,6 +324,9 @@ func isMemoryHeavyThumbnail(photo *storage.Photo) bool {
 	if photo == nil || photo.MediaKind == storage.MediaKindVideo {
 		return false
 	}
+	if photo.MediaKind == storage.MediaKindBook {
+		return true
+	}
 	width := int64(photo.Width)
 	height := int64(photo.Height)
 	pixels := width * height
@@ -398,6 +401,9 @@ func (s *PhotoService) thumbnailExistsForTier(photo *storage.Photo, tier string)
 		s.cleanupRedundantThumbnailFiles(photo)
 		return true
 	}
+	if photo.MediaKind == storage.MediaKindBook {
+		return false
+	}
 	for _, legacyPath := range s.legacyThumbnailCandidates(photo) {
 		if legacyPath == "" || legacyPath == targetPath || !resolveManagedFile(legacyPath) {
 			continue
@@ -427,6 +433,10 @@ func (s *PhotoService) generateThumbnailForPhoto(photo *storage.Photo) error {
 }
 
 func (s *PhotoService) generateThumbnailForPhotoTier(photo *storage.Photo, tier string) error {
+	return s.generateThumbnailForPhotoTierContext(s.backgroundContext(), photo, tier)
+}
+
+func (s *PhotoService) generateThumbnailForPhotoTierContext(ctx context.Context, photo *storage.Photo, tier string) error {
 	if photo == nil {
 		return nil
 	}
@@ -441,16 +451,26 @@ func (s *PhotoService) generateThumbnailForPhotoTier(photo *storage.Photo, tier 
 	if s.legacyReadOnly && !s.thumbnailBuildIsActive() {
 		return fmt.Errorf("旧版缩略图仅可读取，请从设置页启动缩略图构建")
 	}
-	return s.writeThumbnailForPhoto(photo)
+	return s.writeThumbnailForPhotoContext(ctx, photo)
 }
 
 func (s *PhotoService) writeThumbnailForPhoto(photo *storage.Photo) error {
-	ctx := s.backgroundContext()
+	return s.writeThumbnailForPhotoContext(s.backgroundContext(), photo)
+}
+
+func (s *PhotoService) writeThumbnailForPhotoContext(ctx context.Context, photo *storage.Photo) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	maxEdge := s.thumbnailLongEdge()
 	destPath := s.ThumbnailPath(photo)
+	if photo.MediaKind == storage.MediaKindBook {
+		if err := imgpkg.GeneratePDFCoverThumbnail(ctx, s.resolveFinderPath(photo), destPath, maxEdge); err != nil {
+			return err
+		}
+		s.cleanupRedundantThumbnailFiles(photo)
+		return nil
+	}
 	if photo.MediaKind == storage.MediaKindVideo {
 		if err := media.GeneratePosterContext(ctx, s.resolveFinderPath(photo), destPath, maxEdge); err != nil {
 			return err
@@ -803,6 +823,11 @@ func (s *PhotoService) ThumbnailPath(photo *storage.Photo) string {
 	if photo != nil && photo.MediaKind == storage.MediaKindVideo {
 		return s.PosterPath(photo)
 	}
+	if photo != nil && photo.MediaKind == storage.MediaKindBook {
+		// A distinct path makes generic book tiles count as missing, so the
+		// ordinary thumbnail workflow upgrades them without a library rescan.
+		return imgpkg.ThumbnailShardPath(s.managedThumbnailRoot(), photo.UUID+"-"+imgpkg.PDFCoverThumbnailKey)
+	}
 	return imgpkg.ThumbnailShardPath(s.managedThumbnailRoot(), photo.UUID)
 }
 
@@ -922,11 +947,17 @@ func (s *PhotoService) ThumbnailCandidates(photo *storage.Photo) []string {
 	if photo == nil {
 		return nil
 	}
+	if photo.MediaKind == storage.MediaKindBook {
+		return []string{s.ThumbnailPath(photo)}
+	}
 	return append([]string{s.ThumbnailPath(photo)}, s.legacyThumbnailCandidates(photo)...)
 }
 
 func (s *PhotoService) legacyThumbnailCandidates(photo *storage.Photo) []string {
 	if photo == nil {
+		return nil
+	}
+	if photo.MediaKind == storage.MediaKindBook {
 		return nil
 	}
 	root := s.legacyManagedThumbnailRoot()
@@ -948,7 +979,7 @@ func (s *PhotoService) thumbnailCleanupPaths(photo *storage.Photo) []string {
 	if photo == nil {
 		return nil
 	}
-	return []string{
+	paths := []string{
 		s.ThumbnailPath(photo),
 		s.OriginalPreviewPath(photo),
 		s.legacyShardedThumbnailPath(photo),
@@ -957,11 +988,22 @@ func (s *PhotoService) thumbnailCleanupPaths(photo *storage.Photo) []string {
 		s.legacyThumbnailBuildPreviewPath(photo),
 		s.LegacyThumbnailPath(photo),
 	}
+	if photo.MediaKind == storage.MediaKindBook {
+		paths = append(paths, s.previousPDFThumbnailPath(photo), imgpkg.ThumbnailShardPath(s.managedThumbnailRoot(), photo.UUID))
+	}
+	return paths
+}
+
+func (s *PhotoService) previousPDFThumbnailPath(photo *storage.Photo) string {
+	return imgpkg.ThumbnailShardPath(s.managedThumbnailRoot(), photo.UUID+"-pdf-cover")
 }
 
 func (s *PhotoService) thumbnailSatisfyingPaths(photo *storage.Photo, tier string) []string {
 	if photo == nil {
 		return nil
+	}
+	if photo.MediaKind == storage.MediaKindBook {
+		return []string{s.ThumbnailPath(photo)}
 	}
 	return []string{s.ThumbnailPath(photo), s.legacyShardedThumbnailPath(photo), s.legacyFlatThumbnailPath(photo)}
 }
@@ -986,6 +1028,9 @@ func (s *PhotoService) cleanupThumbnailArtifacts(photo *storage.Photo, fullExist
 	legacyFullPath := s.LegacyThumbnailPath(photo)
 	cleaned := 0
 	if fullExists {
+		if photo.MediaKind == storage.MediaKindBook && removeThumbnailFileIfExists(s.previousPDFThumbnailPath(photo)) {
+			cleaned++
+		}
 		if legacyShardedPath != "" && legacyShardedPath != fullPath {
 			if removeThumbnailFileIfExists(legacyShardedPath) {
 				cleaned++
@@ -1080,4 +1125,19 @@ func writeFile(destPath string, r io.Reader) error {
 	defer f.Close()
 	_, err = io.Copy(f, r)
 	return err
+}
+
+// SaveBookReadingPage persists the last visible page without changing media metadata.
+func (s *PhotoService) SaveBookReadingPage(photoID, userID int64, page int) error {
+	photo, err := s.GetPhoto(photoID, userID)
+	if err != nil {
+		return err
+	}
+	if photo == nil || photo.MediaKind != storage.MediaKindBook {
+		return fmt.Errorf("media is not a book")
+	}
+	if page < 1 || photo.PageCount > 0 && page > photo.PageCount {
+		return fmt.Errorf("invalid book page")
+	}
+	return s.repo.SaveBookReadingPage(photoID, page)
 }

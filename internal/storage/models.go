@@ -12,12 +12,14 @@ type Photo struct {
 	ID                 int64      `json:"id"`
 	UUID               string     `json:"uuid"`          // 对应磁盘文件名（不含扩展名）
 	OriginalName       string     `json:"original_name"` // 用户上传时的原始文件名
-	MediaKind          string     `json:"media_kind"`    // image 或 video
+	MediaKind          string     `json:"media_kind"`    // image、video 或 book
 	MimeType           string     `json:"mime_type"`     // image/jpeg 等
 	Size               int64      `json:"size"`          // 文件大小（字节）
 	Width              int        `json:"width"`
 	Height             int        `json:"height"`
 	DurationMS         int64      `json:"duration_ms"`
+	PageCount          int        `json:"page_count,omitempty"`
+	ReadingPage        int        `json:"reading_page,omitempty"`
 	IsFavorite         bool       `json:"is_favorite"`
 	IsSuperFavorite    bool       `json:"is_super_favorite"`
 	ThumbnailURL       string     `json:"thumbnail_url,omitempty"`
@@ -53,27 +55,36 @@ type LegacyUUIDReport struct {
 
 // PhotoEXIF 保存可展示的 EXIF 字段。
 type PhotoEXIF struct {
-	Make           string    `json:"make,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Orientation    int       `json:"orientation,omitempty"`
-	TakenAt        time.Time `json:"taken_at,omitempty"`
-	Width          int       `json:"width,omitempty"`
-	Height         int       `json:"height,omitempty"`
-	FNumber        string    `json:"f_number,omitempty"`
-	ExposureTime   string    `json:"exposure_time,omitempty"`
-	ISOSpeed       int       `json:"iso_speed,omitempty"`
-	FocalLength    string    `json:"focal_length,omitempty"`
-	Latitude       float64   `json:"latitude,omitempty"`
-	Longitude      float64   `json:"longitude,omitempty"`
-	HasGPS         bool      `json:"has_gps,omitempty"`
-	Location       string    `json:"location_address,omitempty"`
-	VideoCodec     string    `json:"video_codec,omitempty"`
-	VideoFrameRate float64   `json:"video_frame_rate,omitempty"`
+	Make            string    `json:"make,omitempty"`
+	Model           string    `json:"model,omitempty"`
+	Orientation     int       `json:"orientation,omitempty"`
+	TakenAt         time.Time `json:"taken_at,omitempty"`
+	Width           int       `json:"width,omitempty"`
+	Height          int       `json:"height,omitempty"`
+	FNumber         string    `json:"f_number,omitempty"`
+	ExposureTime    string    `json:"exposure_time,omitempty"`
+	ISOSpeed        int       `json:"iso_speed,omitempty"`
+	FocalLength     string    `json:"focal_length,omitempty"`
+	Latitude        float64   `json:"latitude,omitempty"`
+	Longitude       float64   `json:"longitude,omitempty"`
+	HasGPS          bool      `json:"has_gps,omitempty"`
+	Location        string    `json:"location_address,omitempty"`
+	VideoCodec      string    `json:"video_codec,omitempty"`
+	VideoFrameRate  float64   `json:"video_frame_rate,omitempty"`
+	PDFTitle        string    `json:"pdf_title,omitempty"`
+	PDFAuthor       string    `json:"pdf_author,omitempty"`
+	PDFSubject      string    `json:"pdf_subject,omitempty"`
+	PDFCreator      string    `json:"pdf_creator,omitempty"`
+	PDFProducer     string    `json:"pdf_producer,omitempty"`
+	PDFCreationDate string    `json:"pdf_creation_date,omitempty"`
+	PDFKeywords     string    `json:"pdf_keywords,omitempty"`
+	PDFPageCount    int       `json:"pdf_page_count,omitempty"`
 }
 
 const (
 	MediaKindImage = "image"
 	MediaKindVideo = "video"
+	MediaKindBook  = "book"
 )
 
 // Album 相册模型
@@ -119,13 +130,14 @@ type FolderAlbumTrashEntry struct {
 
 // VideoPlaybackPreference 保存单个视频的播放偏好。
 type VideoPlaybackPreference struct {
-	PhotoID    int64                      `json:"photo_id"`
-	Volume     float64                    `json:"volume"`
-	Muted      bool                       `json:"muted"`
-	ResumeTime int64                      `json:"resume_time,omitempty"`
-	Bookmarks  []VideoPlaybackBookmark    `json:"bookmarks,omitempty"`
-	AudioTrack *VideoAudioTrackPreference `json:"audio_track,omitempty"`
-	UpdatedAt  time.Time                  `json:"updated_at"`
+	PhotoID     int64                      `json:"photo_id"`
+	Volume      float64                    `json:"volume"`
+	Muted       bool                       `json:"muted"`
+	ResumeTime  int64                      `json:"resume_time,omitempty"`
+	Bookmarks   []VideoPlaybackBookmark    `json:"bookmarks,omitempty"`
+	AudioTrack  *VideoAudioTrackPreference `json:"audio_track,omitempty"`
+	ReadingPage int                        `json:"reading_page,omitempty"`
+	UpdatedAt   time.Time                  `json:"updated_at"`
 }
 
 // VideoAudioTrackPreference identifies a zero-based audio-stream ordinal (FFmpeg 0:a:N).

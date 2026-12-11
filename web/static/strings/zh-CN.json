@@ -746,7 +746,15 @@
           "info_location": "地理位置",
           "info_uploader": "弹幕来源上传者",
           "info_codec": "视频编码",
-          "info_framerate": "帧率"
+          "info_framerate": "帧率",
+          "info_pdf_pages": "PDF 页数",
+          "info_pdf_title": "书名",
+          "info_pdf_author": "作者",
+          "info_pdf_subject": "主题",
+          "info_pdf_keywords": "关键词",
+          "info_pdf_created": "文档创建时间",
+          "info_pdf_creator": "文档创建程序",
+          "info_pdf_producer": "PDF 生成程序"
         }
       },
       "playback": {
@@ -765,7 +773,7 @@
         "autoplayNext": "视频播放结束后自动播放下一个视频",
         "videoSectionMin": "视频小节阈值",
         "minutes": "{count} 分钟",
-        "continueLastPosition": "继续上次播放位置",
+        "continueLastPosition": "保存观看进度",
         "prefetchNeighbors": "预加载前后相邻媒体",
         "subtitlesTitle": "字幕",
         "subtitlesCopy": "SRT 字幕会转换为本地 WebVTT 缓存，原始媒体不会被修改。",
@@ -1051,6 +1059,18 @@
       "enter": "进入"
     },
     "lightbox": {
+      "pdfPreviousPage": "上一页 PDF",
+      "pdfNextPage": "下一页 PDF",
+      "pdfLoadFailed": "无法打开此 PDF。",
+      "pdfPages": "页数",
+      "pdfPagesCount": "{count} 页",
+      "pdfTitle": "书名",
+      "pdfAuthor": "作者",
+      "pdfSubject": "主题",
+      "pdfKeywords": "关键词",
+      "pdfCreated": "创建时间",
+      "pdfCreator": "文档创建程序",
+      "pdfProducer": "PDF 生成程序",
       "switchAudioTrack": "切换音轨",
       "audioTrackPreparing": "正在准备音轨缓存，生成期间可继续播放…",
       "audioTrackToolsRequired": "切换音轨需要服务器安装 FFmpeg 和 FFprobe。",
@@ -1086,6 +1106,7 @@
       "format": "格式",
       "video": "视频",
       "image": "图片",
+      "book": "图书",
       "takenAt": "拍摄时间",
       "dimensions": "尺寸",
       "aspectRatio": "宽高比（近似）",

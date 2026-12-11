@@ -15,14 +15,14 @@ import (
 func (s *DB) GetVideoPlaybackPreference(photoID int64, userID int64) (*storage.VideoPlaybackPreference, error) {
 	_ = userID
 	row := s.db.QueryRow(`
-		SELECT photo_id, volume, muted, resume_time, bookmarks_json, audio_track_json, updated_at
+		SELECT photo_id, volume, muted, resume_time, bookmarks_json, audio_track_json, reading_page, updated_at
 		FROM video_playback_preferences
 		WHERE photo_id = ?`, photoID)
 
 	var pref storage.VideoPlaybackPreference
 	var muted int
 	var bookmarksJSON, audioTrackJSON string
-	if err := row.Scan(&pref.PhotoID, &pref.Volume, &muted, &pref.ResumeTime, &bookmarksJSON, &audioTrackJSON, &pref.UpdatedAt); err != nil {
+	if err := row.Scan(&pref.PhotoID, &pref.Volume, &muted, &pref.ResumeTime, &bookmarksJSON, &audioTrackJSON, &pref.ReadingPage, &pref.UpdatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -59,8 +59,8 @@ func (s *DB) UpsertVideoPlaybackPreference(photoID int64, userID int64, volume f
 		audioTrackJSON = string(data)
 	}
 	if _, err := s.db.Exec(`
-		INSERT INTO video_playback_preferences (photo_id, volume, muted, resume_time, bookmarks_json, audio_track_json, updated_at)
-		VALUES (?, ?, ?, ?, ?, COALESCE(?, ''), ?)
+		INSERT INTO video_playback_preferences (photo_id, volume, muted, resume_time, bookmarks_json, audio_track_json, reading_page, updated_at)
+		VALUES (?, ?, ?, ?, ?, COALESCE(?, ''), COALESCE((SELECT reading_page FROM video_playback_preferences WHERE photo_id = ?), 0), ?)
 		ON CONFLICT(photo_id) DO UPDATE SET
 		    volume = excluded.volume,
 		    muted = excluded.muted,
@@ -68,7 +68,7 @@ func (s *DB) UpsertVideoPlaybackPreference(photoID int64, userID int64, volume f
 		    bookmarks_json = excluded.bookmarks_json,
 		    audio_track_json = COALESCE(?, video_playback_preferences.audio_track_json),
 		    updated_at = excluded.updated_at`,
-		photoID, volume, mutedValue, resumeTime, bookmarksJSON, audioTrackJSON, updatedAt, audioTrackJSON,
+		photoID, volume, mutedValue, resumeTime, bookmarksJSON, audioTrackJSON, photoID, updatedAt, audioTrackJSON,
 	); err != nil {
 		return nil, fmt.Errorf("保存视频播放偏好失败: %w", err)
 	}
@@ -127,4 +127,21 @@ func normalizePlaybackBookmarks(bookmarks []storage.VideoPlaybackBookmark) []sto
 		return normalized[i].Slot < normalized[j].Slot
 	})
 	return normalized
+}
+
+// SaveBookReadingPage stores the last visible PDF page in the existing playback
+// preference table. Existing databases receive this column additively.
+func (s *DB) SaveBookReadingPage(photoID int64, page int) error {
+	if page < 0 {
+		page = 0
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO video_playback_preferences (photo_id, volume, muted, resume_time, bookmarks_json, audio_track_json, reading_page, updated_at)
+		VALUES (?, 1, 0, 0, '', '', ?, ?)
+		ON CONFLICT(photo_id) DO UPDATE SET reading_page = excluded.reading_page, updated_at = excluded.updated_at
+	`, photoID, page, time.Now())
+	if err != nil {
+		return fmt.Errorf("save book reading page: %w", err)
+	}
+	return nil
 }

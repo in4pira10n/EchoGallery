@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const indexFields = new Set(['id', 'uuid', 'media_kind', 'taken_at', 'uploaded_at',
-    'is_favorite', 'is_super_favorite', 'deleted_at', 'deleted_by', 'root_debug', 'original_name', 'duration_ms']);
+    'is_favorite', 'is_super_favorite', 'deleted_at', 'deleted_by', 'root_debug', 'original_name', 'duration_ms', 'page_count']);
   function localStore(win) {
     const session = `${Date.now()}:${Math.random()}`;
     let serial = 0, opening, closed = false;

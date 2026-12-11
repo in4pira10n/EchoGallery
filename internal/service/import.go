@@ -240,7 +240,7 @@ func (s *PhotoService) ImportExistingPhotosContext(ctx context.Context, uploaded
 			summary.Skipped++
 			return nil
 		}
-		if !imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(name)] && !media.IsSupportedVideoFilename(name) {
+		if !imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(name)] && !media.IsSupportedVideoFilename(name) && !media.IsPDF(name) {
 			summary.Skipped++
 			return nil
 		}
@@ -650,7 +650,7 @@ func collectLibraryDirectorySnapshot(ctx context.Context, sourcePath string, pre
 		if strings.HasPrefix(name, ".") || !d.Type().IsRegular() {
 			return nil
 		}
-		if !imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(name)] && !media.IsSupportedVideoFilename(name) {
+		if !imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(name)] && !media.IsSupportedVideoFilename(name) && !media.IsPDF(name) {
 			return nil
 		}
 		parentRel, err := filepath.Rel(sourcePath, filepath.Dir(path))
@@ -879,6 +879,19 @@ func quickLibraryScanSnapshotMatches(ctx context.Context, snapshot *storage.Libr
 // each child's timestamp and entries, so additions/deletions are not hidden.
 // This avoids forcing users to rescan an otherwise unchanged existing library.
 func libraryDirectoryEntriesMatch(snapshot *storage.LibraryScanSnapshot, relPath string, entries []fs.DirEntry) bool {
+	if expectedCount, ok := snapshot.DirectoryMediaCounts[relPath]; ok {
+		currentCount := 0
+		for _, entry := range entries {
+			if isScanMedia(entry) {
+				currentCount++
+			}
+		}
+		// This also detects PDF files in v2 snapshots created before PDFs were
+		// supported, without changing the snapshot format/version.
+		if currentCount != expectedCount {
+			return false
+		}
+	}
 	expected := snapshot.DirectoryEntryHashes[relPath]
 	if expected == hashDirectoryEntries(entries) {
 		return true
@@ -917,7 +930,7 @@ func hashDirectoryEntries(entries []fs.DirEntry) string {
 			_, _ = fmt.Fprintf(hasher, "d:%s\x00", name)
 			continue
 		}
-		if entry.Type().IsRegular() && (imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(name)] || media.IsSupportedVideoFilename(name)) {
+		if entry.Type().IsRegular() && (imgpkg.SupportedMimeTypes[imgpkg.DetectMimeType(name)] || media.IsSupportedVideoFilename(name) || media.IsPDF(name)) {
 			_, _ = fmt.Fprintf(hasher, "f:%s\x00", name)
 		}
 	}
@@ -1222,6 +1235,36 @@ func (s *PhotoService) importExistingPhotoFileContext(ctx context.Context, job i
 	}
 
 	mimeType := imgpkg.DetectMimeType(job.originalName)
+	if media.IsPDF(job.originalName) {
+		pdfMeta, err := scanIO(ctx, job.path, func() (*media.PDFMetadata, error) {
+			return media.ReadPDFMetadata(job.path)
+		})
+		if err != nil || pdfMeta == nil || pdfMeta.PageCount <= 0 {
+			// A malformed, encrypted, or unsupported PDF must not abort the
+			// library scan or block the rest of the media queue.
+			return nil, false, nil
+		}
+		exif := &storage.PhotoEXIF{
+			PDFTitle: pdfMeta.Title, PDFAuthor: pdfMeta.Author, PDFSubject: pdfMeta.Subject,
+			PDFCreator: pdfMeta.Creator, PDFProducer: pdfMeta.Producer,
+			PDFCreationDate: pdfMeta.CreationDate, PDFKeywords: pdfMeta.Keywords,
+			PDFPageCount: pdfMeta.PageCount,
+		}
+		photo := &storage.Photo{
+			UUID: uuid.New().String(), OriginalName: job.originalName,
+			MediaKind: storage.MediaKindBook, MimeType: media.PDFMimeType,
+			Size: info.Size(), PageCount: pdfMeta.PageCount, EXIF: exif,
+			SourceRelPath: job.sourceRelPath, SourceModUnix: info.ModTime().UnixNano(),
+			TakenAt: info.ModTime(), UploadedAt: time.Now(), UploadedBy: uploadedBy,
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if err := s.repo.SavePhoto(photo); err != nil {
+			return nil, false, fmt.Errorf("保存 PDF 记录失败: %w", err)
+		}
+		return photo, true, nil
+	}
 	if imgpkg.SupportedMimeTypes[mimeType] {
 		meta, err := scanIO(ctx, job.path, func() (*imgpkg.Meta, error) {
 			return imgpkg.ExtractMetaFromPathContext(ctx, job.path, job.originalName, info.ModTime())
@@ -1308,6 +1351,30 @@ func (s *PhotoService) refreshExistingImportedPhotoMetadata(ctx context.Context,
 		}
 	}
 	mimeType := imgpkg.DetectMimeType(job.originalName)
+	if media.IsPDF(job.originalName) {
+		pdfMeta, err := scanIO(ctx, job.path, func() (*media.PDFMetadata, error) {
+			return media.ReadPDFMetadata(job.path)
+		})
+		if err != nil || pdfMeta == nil || pdfMeta.PageCount <= 0 {
+			return nil
+		}
+		exif := &storage.PhotoEXIF{
+			PDFTitle: pdfMeta.Title, PDFAuthor: pdfMeta.Author, PDFSubject: pdfMeta.Subject,
+			PDFCreator: pdfMeta.Creator, PDFProducer: pdfMeta.Producer,
+			PDFCreationDate: pdfMeta.CreationDate, PDFKeywords: pdfMeta.Keywords,
+			PDFPageCount: pdfMeta.PageCount,
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.repo.UpdatePhotoCapturedMetadata(existing.ID, uploadedBy, info.ModTime(), exif, 0, 0, 0); err != nil {
+			return err
+		}
+		existing.EXIF = exif
+		existing.PageCount = pdfMeta.PageCount
+		existing.TakenAt = info.ModTime()
+		return nil
+	}
 	if imgpkg.SupportedMimeTypes[mimeType] {
 		meta, err := scanIO(ctx, job.path, func() (*imgpkg.Meta, error) {
 			return imgpkg.ExtractMetaFromPathContext(ctx, job.path, job.originalName, info.ModTime())
@@ -1363,6 +1430,9 @@ func shouldRefreshCapturedMetadata(photo *storage.Photo) bool {
 		return true
 	}
 	if photo.MediaKind == storage.MediaKindVideo && (photo.EXIF == nil || photo.EXIF.TakenAt.IsZero()) {
+		return true
+	}
+	if photo.MediaKind == storage.MediaKindBook && (photo.EXIF == nil || photo.EXIF.PDFPageCount <= 0) {
 		return true
 	}
 	if photo.SourceModUnix > 0 {

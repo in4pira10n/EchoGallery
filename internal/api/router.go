@@ -208,11 +208,12 @@ type favoriteRequest struct {
 }
 
 type videoPlaybackPreferenceRequest struct {
-	Volume     *float64                           `json:"volume"`
-	Muted      *bool                              `json:"muted"`
-	ResumeTime *int64                             `json:"resume_time"`
-	Bookmarks  *[]storage.VideoPlaybackBookmark   `json:"bookmarks"`
-	AudioTrack *storage.VideoAudioTrackPreference `json:"audio_track"`
+	Volume      *float64                           `json:"volume"`
+	Muted       *bool                              `json:"muted"`
+	ResumeTime  *int64                             `json:"resume_time"`
+	ReadingPage *int                               `json:"reading_page"`
+	Bookmarks   *[]storage.VideoPlaybackBookmark   `json:"bookmarks"`
+	AudioTrack  *storage.VideoAudioTrackPreference `json:"audio_track"`
 }
 
 type thumbnailWarmRequest struct {
@@ -252,15 +253,17 @@ type shareRequest struct {
 
 type shareDetailResponse struct {
 	*storage.ShareLink
-	TargetUUID         string `json:"target_uuid,omitempty"`
-	TargetOriginalName string `json:"target_original_name,omitempty"`
-	TargetMediaKind    string `json:"target_media_kind,omitempty"`
-	TargetMimeType     string `json:"target_mime_type,omitempty"`
-	TargetSize         int64  `json:"target_size,omitempty"`
-	TargetWidth        int    `json:"target_width,omitempty"`
-	TargetHeight       int    `json:"target_height,omitempty"`
-	TargetDurationMS   int64  `json:"target_duration_ms,omitempty"`
-	TargetTakenAt      string `json:"target_taken_at,omitempty"`
+	TargetUUID         string             `json:"target_uuid,omitempty"`
+	TargetOriginalName string             `json:"target_original_name,omitempty"`
+	TargetMediaKind    string             `json:"target_media_kind,omitempty"`
+	TargetMimeType     string             `json:"target_mime_type,omitempty"`
+	TargetSize         int64              `json:"target_size,omitempty"`
+	TargetWidth        int                `json:"target_width,omitempty"`
+	TargetHeight       int                `json:"target_height,omitempty"`
+	TargetDurationMS   int64              `json:"target_duration_ms,omitempty"`
+	TargetTakenAt      string             `json:"target_taken_at,omitempty"`
+	TargetPageCount    int                `json:"target_page_count,omitempty"`
+	TargetEXIF         *storage.PhotoEXIF `json:"target_exif,omitempty"`
 }
 
 type thumbnailWarmer interface {
@@ -1431,6 +1434,21 @@ func handleSaveVideoPlaybackPreference(cfg *config.Config, registrar interface{}
 			c.JSON(http.StatusForbidden, gin.H{"error": "访客用户无权执行此操作"})
 			return
 		}
+		if req.ReadingPage != nil {
+			bookSaver, ok := any(scopedRegistrar).(interface {
+				SaveBookReadingPage(photoID, userID int64, page int) error
+			})
+			if !ok {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "书籍阅读进度服务未配置"})
+				return
+			}
+			if err := bookSaver.SaveBookReadingPage(id, libraryUserID, *req.ReadingPage); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"photo_id": id, "reading_page": *req.ReadingPage})
+			return
+		}
 		volume := 1.0
 		muted := false
 		resumeTime := int64(0)
@@ -2018,6 +2036,10 @@ func handleGetShareByToken(cfg *config.Config, registrar videoRegistrar) gin.Han
 				resp.TargetWidth = photo.Width
 				resp.TargetHeight = photo.Height
 				resp.TargetDurationMS = photo.DurationMS
+				if photo.MediaKind == storage.MediaKindBook {
+					resp.TargetPageCount = photo.PageCount
+					resp.TargetEXIF = photo.EXIF
+				}
 				if !photo.TakenAt.IsZero() {
 					resp.TargetTakenAt = photo.TakenAt.Format(time.RFC3339)
 				}
@@ -2187,6 +2209,8 @@ func enrichPhotoThumbnailFields(registrar videoRegistrar, photo *storage.Photo) 
 	photo.ThumbnailReady = thumbPath != ""
 	if photo.ThumbnailReady && thumbInfo != nil {
 		photo.ThumbnailURL += "?v=" + strconv.FormatInt(thumbInfo.ModTime().UnixNano(), 10)
+	} else if photo.MediaKind == storage.MediaKindBook {
+		photo.ThumbnailURL += "?v=" + image.PDFCoverThumbnailKey
 	}
 	if photo.ThumbnailReady && (image.IsHEIFMimeType(photo.MimeType) || image.IsHEIFFilename(photo.OriginalName)) {
 		provider, ok := registrar.(interface {
@@ -2216,7 +2240,7 @@ func setDerivedImageCacheHeaders(c *gin.Context) {
 	c.Header("Cache-Control", "public, max-age=31536000, immutable")
 }
 
-func generateThumbnailOnDemand(cfg *config.Config, registrar videoRegistrar, photo *storage.Photo) (string, error) {
+func generateThumbnailOnDemand(ctx context.Context, cfg *config.Config, registrar videoRegistrar, photo *storage.Photo) (string, error) {
 	if photo == nil {
 		return "", fmt.Errorf("媒体不存在")
 	}
@@ -2245,6 +2269,12 @@ func generateThumbnailOnDemand(cfg *config.Config, registrar videoRegistrar, pho
 	}
 	previewSize := cfg.ThumbnailSize
 	preferredThumbPath := registrar.ThumbnailPath(photo)
+	if photo.MediaKind == storage.MediaKindBook {
+		if err := image.GeneratePDFCoverThumbnail(ctx, imagePath, preferredThumbPath, previewSize); err != nil {
+			return "", err
+		}
+		return resolveExistingThumbnailPath(preferredThumbPath), nil
+	}
 	if photo.MediaKind == storage.MediaKindVideo {
 		if err := media.GeneratePoster(registrar.MediaPath(photo), preferredThumbPath, previewSize); err != nil {
 			return "", err
@@ -2320,7 +2350,7 @@ func handleServeThumbnailFile(cfg *config.Config, registrar videoRegistrar) gin.
 		var thumbErr error
 		if thumbPath == "" {
 			thumbPath, thumbErr = onDemandThumbnailCoordinator.Do(photo.UUID, func() (string, error) {
-				return generateThumbnailOnDemand(cfg, registrar, photo)
+				return generateThumbnailOnDemand(c.Request.Context(), cfg, registrar, photo)
 			})
 		}
 		profile, ok := requestProfile(c, cfg)
@@ -2361,6 +2391,13 @@ func handleServeSharedMediaFile(cfg *config.Config, registrar videoRegistrar) gi
 			c.JSON(http.StatusNotFound, gin.H{"error": "分享链接不存在或已过期"})
 			return
 		}
+		serveSharedFile := func(photo *storage.Photo) {
+			if photo != nil && strings.TrimSpace(photo.MimeType) != "" {
+				c.Header("Content-Type", photo.MimeType)
+			}
+			c.Header("Accept-Ranges", "bytes")
+			c.File(registrar.MediaPath(photo))
+		}
 
 		switch link.Type {
 		case storage.ShareTypePhoto:
@@ -2372,7 +2409,7 @@ func handleServeSharedMediaFile(cfg *config.Config, registrar videoRegistrar) gi
 			if serveHEIFOriginalPreview(c, registrar, photo) {
 				return
 			}
-			c.File(registrar.MediaPath(photo))
+			serveSharedFile(photo)
 		case storage.ShareTypeAlbum:
 			uuid := strings.TrimSuffix(c.Param("uuid"), filepath.Ext(c.Param("uuid")))
 			if checker, ok := registrar.(interface {
@@ -2395,7 +2432,7 @@ func handleServeSharedMediaFile(cfg *config.Config, registrar videoRegistrar) gi
 				if serveHEIFOriginalPreview(c, registrar, photo) {
 					return
 				}
-				c.File(registrar.MediaPath(photo))
+				serveSharedFile(photo)
 				return
 			}
 			page, err := registrar.GetAlbumMedia(storage.ListAlbumPhotosParams{AlbumID: link.TargetID, UserID: link.CreatedBy, Limit: 10000})
@@ -2408,7 +2445,7 @@ func handleServeSharedMediaFile(cfg *config.Config, registrar videoRegistrar) gi
 					if serveHEIFOriginalPreview(c, registrar, photo) {
 						return
 					}
-					c.File(registrar.MediaPath(photo))
+					serveSharedFile(photo)
 					return
 				}
 			}
@@ -2875,7 +2912,7 @@ func handleServeLoginHeroAsset(cfg *config.Config, registrar videoRegistrar) gin
 			thumbPath := resolveExistingThumbnailCandidates(thumbnailCandidatePaths(registrar, photo)...)
 			if thumbPath == "" {
 				thumbPath, _ = onDemandThumbnailCoordinator.Do(photo.UUID, func() (string, error) {
-					return generateThumbnailOnDemand(cfg, registrar, photo)
+					return generateThumbnailOnDemand(c.Request.Context(), cfg, registrar, photo)
 				})
 			}
 			if thumbPath != "" {
@@ -3009,6 +3046,8 @@ func mediaSearchKind(c *gin.Context) string {
 		return storage.MediaKindImage
 	case "video", "videos":
 		return storage.MediaKindVideo
+	case "book", "books", "pdf", "pdfs":
+		return storage.MediaKindBook
 	default:
 		return ""
 	}
