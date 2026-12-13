@@ -92,6 +92,8 @@ type profileDefaultsProbe struct {
 		VideoVolumeMaxPercent         *int    `json:"video_volume_max_percent"`
 		ExperimentalAutoplayVideo     *bool   `json:"experimental_autoplay_video"`
 		VideoAutoplayNext             *bool   `json:"video_autoplay_next"`
+		ShowBooksFilter               *bool   `json:"show_books_filter"`
+		BooksDefaultTwoPage           *bool   `json:"books_default_two_page"`
 		SubtitlesEnabled              *bool   `json:"subtitles_enabled"`
 		SubtitleBottomOffset          *int    `json:"subtitle_bottom_offset"`
 		SubtitleFontSize              *int    `json:"subtitle_font_size"`
@@ -180,6 +182,8 @@ func NewUserProfileTemplate(cfg *Config) *Profile {
 	profile.Preferences.VideoVolumeMaxPercent = 100
 	profile.Preferences.ProgressiveLinearLayerEnabled = true
 	profile.Preferences.SubtitlesEnabled = true
+	profile.Preferences.ShowBooksFilter = true
+	profile.Preferences.BooksDefaultTwoPage = true
 	profile.Preferences.SubtitleBottomOffset = normalizeSubtitleBottomOffset(nil)
 	profile.Preferences.SubtitleFontSize = 100
 	profile.Preferences.SubtitleColor = "#ffffff"
@@ -227,6 +231,12 @@ func LoadProfile(cfg *Config, username string) (*Profile, error) {
 	}
 	if probe.Preferences.VideoVolumeMaxPercent == nil {
 		profile.Preferences.VideoVolumeMaxPercent = 100
+	}
+	if probe.Preferences.ShowBooksFilter == nil {
+		profile.Preferences.ShowBooksFilter = true
+	}
+	if probe.Preferences.BooksDefaultTwoPage == nil {
+		profile.Preferences.BooksDefaultTwoPage = true
 	}
 	if probe.Preferences.SubtitlesEnabled == nil {
 		profile.Preferences.SubtitlesEnabled = true

@@ -320,6 +320,43 @@ func (s *PhotoService) CreateAlbum(name, description string, userID int64) (*sto
 	return album, nil
 }
 
+// CreateFolder creates a real directory at the library root and registers it as
+// a folder album so it appears immediately in the folder view.
+func (s *PhotoService) CreateFolder(name string, userID int64) (*storage.Album, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." || name == ".echogallery" || len([]rune(name)) > 255 || strings.ContainsAny(name, `/\\`) || strings.ContainsRune(name, 0) {
+		return nil, fmt.Errorf("文件夹名称无效")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return nil, fmt.Errorf("文件夹名称无效")
+		}
+	}
+	if s == nil || strings.TrimSpace(s.sourcePath) == "" {
+		return nil, fmt.Errorf("资源库目录不可用")
+	}
+	root, err := filepath.Abs(s.sourcePath)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("资源库目录不可用")
+	}
+	dir := filepath.Join(root, name)
+	if err := os.Mkdir(dir, 0755); err != nil {
+		return nil, err
+	}
+	album := &storage.Album{Name: name, Description: folderAlbumDescription, SourceKind: folderAlbumSourceKind, SourceRelPath: name, CreatedBy: userID, CreatedAt: time.Now()}
+	if err := s.repo.CreateAlbum(album); err != nil {
+		_ = os.Remove(dir) // Remove only the empty directory created above.
+		return nil, err
+	}
+	if err := s.scheduleAlbumDatabaseSync(); err != nil {
+		return nil, fmt.Errorf("保存文件夹到资源库数据库失败: %w", err)
+	}
+	return album, nil
+}
+
 func (s *PhotoService) DuplicateSmartAlbum(ctx context.Context, id int64, name, description string, userID int64) (*storage.Album, error) {
 	name = strings.TrimSpace(name)
 	description = strings.TrimSpace(description)

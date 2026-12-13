@@ -437,6 +437,7 @@ func NewRouterWithStaticWithLifecycleAndBuild(cfg *config.Config, staticFS fs.FS
 		media.DELETE("/memories", handleMemories(cfg, registrar))
 		media.GET("/albums", handleListAlbumsMedia(cfg, registrar))
 		media.POST("/albums", writableRequired, handleCreateAlbumMedia(cfg, registrar))
+		media.POST("/folders", writableRequired, handleCreateFolderMedia(cfg, registrar))
 		media.GET("/albums/:id/detail", handleGetAlbumDetail(cfg, registrar))
 		media.GET("/albums/:id/download", handleDownloadAlbumMedia(cfg, registrar))
 		media.GET("/albums/:id/locate", handleLocateAlbumMedia(cfg, registrar))
@@ -1877,6 +1878,37 @@ func handleCreateAlbumMedia(cfg *config.Config, registrar videoRegistrar) gin.Ha
 			return
 		}
 		album, err := registrar.CreateAlbum(req.Name, req.Description, userID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusCreated, album)
+	}
+}
+
+func handleCreateFolderMedia(cfg *config.Config, registrar videoRegistrar) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		registrar := requestRegistrar(c, registrar)
+		creator, ok := registrar.(interface {
+			CreateFolder(name string, userID int64) (*storage.Album, error)
+		})
+		if !ok {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "当前媒体服务不支持创建文件夹"})
+			return
+		}
+		userID, err := currentLibraryUserID(c, cfg)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求体"})
+			return
+		}
+		album, err := creator.CreateFolder(req.Name, userID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return

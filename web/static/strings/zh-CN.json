@@ -541,7 +541,11 @@
       "descPlaceholder": "输入描述",
       "cancel": "取消",
       "confirm": "创建",
-      "emptyNameAlert": "请输入相册名称"
+      "emptyNameAlert": "请输入相册名称",
+      "folderTitle": "新建文件夹",
+      "folderNameLabel": "文件夹名称",
+      "folderNamePlaceholder": "输入文件夹名称",
+      "folderConfirm": "创建文件夹"
     },
     "share": {
       "title": "分享照片",
@@ -599,6 +603,10 @@
         "playback": {
           "title": "灯箱、播放器与性能",
           "copy": "关闭系统播放器后，改用内置播放器与 IINA 快捷键。"
+        },
+        "books": {
+          "title": "图书",
+          "copy": "设置图书筛选项和默认阅读布局。"
         },
         "experimental": {
           "title": "实验性功能",
@@ -774,6 +782,11 @@
         "videoSectionMin": "视频小节阈值",
         "minutes": "{count} 分钟",
         "continueLastPosition": "保存观看进度",
+        "showBooksFilter": "显示图书筛选",
+        "showBooksFilterCopy": "在底部筛选栏显示图书媒体类型。",
+        "booksDefaultLayout": "宽屏图书布局",
+        "booksOnePage": "单页",
+        "booksTwoPage": "双页",
         "prefetchNeighbors": "预加载前后相邻媒体",
         "subtitlesTitle": "字幕",
         "subtitlesCopy": "SRT 字幕会转换为本地 WebVTT 缓存，原始媒体不会被修改。",

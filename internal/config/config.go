@@ -73,6 +73,8 @@ type Preferences struct {
 	ExperimentalPrefetchNeighbors bool                  `json:"experimental_prefetch_neighbors"`
 	ExperimentalRestoreLastView   bool                  `json:"experimental_restore_last_view"`
 	ContinueLastVideoPosition     bool                  `json:"continue_last_video_position"`
+	ShowBooksFilter               bool                  `json:"show_books_filter"`
+	BooksDefaultTwoPage           bool                  `json:"books_default_two_page"`
 	WarmEnabled                   bool                  `json:"warm_enabled"`
 	LightboxUIIdleSeconds         int                   `json:"lightbox_ui_idle_seconds"`
 	LightboxElements              map[string]bool       `json:"lightbox_elements,omitempty"`
@@ -107,6 +109,8 @@ type configDefaultsProbe struct {
 		ExperimentalPrefetchNeighbors *bool   `json:"experimental_prefetch_neighbors"`
 		ExperimentalRestoreLastView   *bool   `json:"experimental_restore_last_view"`
 		ContinueLastVideoPosition     *bool   `json:"continue_last_video_position"`
+		ShowBooksFilter               *bool   `json:"show_books_filter"`
+		BooksDefaultTwoPage           *bool   `json:"books_default_two_page"`
 		ProgressiveLinearLayerEnabled *bool   `json:"progressive_linear_layer_enabled"`
 		WarmEnabled                   *bool   `json:"warm_enabled"`
 		LightboxUIIdleSeconds         *int    `json:"lightbox_ui_idle_seconds"`
@@ -878,6 +882,12 @@ func (c *Config) applyMissingDefaults(probe configDefaultsProbe) {
 	}
 	if probe.Preferences.ContinueLastVideoPosition == nil {
 		c.Preferences.ContinueLastVideoPosition = false
+	}
+	if probe.Preferences.ShowBooksFilter == nil {
+		c.Preferences.ShowBooksFilter = true
+	}
+	if probe.Preferences.BooksDefaultTwoPage == nil {
+		c.Preferences.BooksDefaultTwoPage = true
 	}
 	if probe.Preferences.WarmEnabled == nil {
 		c.Preferences.WarmEnabled = true

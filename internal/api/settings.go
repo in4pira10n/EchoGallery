@@ -129,6 +129,8 @@ type settingsResponse struct {
 	ExperimentalPrefetchNeighbors bool                         `json:"experimental_prefetch_neighbors"`
 	ExperimentalRestoreLastView   bool                         `json:"experimental_restore_last_view"`
 	ContinueLastVideoPosition     bool                         `json:"continue_last_video_position"`
+	ShowBooksFilter               bool                         `json:"show_books_filter"`
+	BooksDefaultTwoPage           bool                         `json:"books_default_two_page"`
 	WarmEnabled                   bool                         `json:"warm_enabled"`
 	LightboxUIIdleSeconds         int                          `json:"lightbox_ui_idle_seconds"`
 	LightboxElements              map[string]bool              `json:"lightbox_elements,omitempty"`
@@ -177,6 +179,8 @@ type settingsUpdateRequest struct {
 	ExperimentalPrefetchNeighbors bool                         `json:"experimental_prefetch_neighbors"`
 	ExperimentalRestoreLastView   bool                         `json:"experimental_restore_last_view"`
 	ContinueLastVideoPosition     bool                         `json:"continue_last_video_position"`
+	ShowBooksFilter               bool                         `json:"show_books_filter"`
+	BooksDefaultTwoPage           bool                         `json:"books_default_two_page"`
 	WarmEnabled                   bool                         `json:"warm_enabled"`
 	LightboxUIIdleSeconds         int                          `json:"lightbox_ui_idle_seconds"`
 	LightboxElements              map[string]bool              `json:"lightbox_elements,omitempty"`
@@ -426,6 +430,8 @@ func buildSettingsResponseWithLibraryDetails(cfg *config.Config, profile *config
 		ExperimentalPrefetchNeighbors: profile.Preferences.ExperimentalPrefetchNeighbors,
 		ExperimentalRestoreLastView:   profile.Preferences.ExperimentalRestoreLastView,
 		ContinueLastVideoPosition:     profile.Preferences.ContinueLastVideoPosition,
+		ShowBooksFilter:               profile.Preferences.ShowBooksFilter,
+		BooksDefaultTwoPage:           profile.Preferences.BooksDefaultTwoPage,
 		WarmEnabled:                   profile.Preferences.WarmEnabled,
 		LightboxUIIdleSeconds:         profile.Preferences.LightboxUIIdleSeconds,
 		LightboxElements:              profile.Preferences.LightboxElements,
@@ -1246,6 +1252,8 @@ func handleUpdateSettings(cfg *config.Config, hooks LibraryAvailabilityHooks) gi
 				ExperimentalPrefetchNeighbors: req.ExperimentalPrefetchNeighbors,
 				ExperimentalRestoreLastView:   req.ExperimentalRestoreLastView,
 				ContinueLastVideoPosition:     req.ContinueLastVideoPosition,
+				ShowBooksFilter:               req.ShowBooksFilter,
+				BooksDefaultTwoPage:           req.BooksDefaultTwoPage,
 				WarmEnabled:                   req.WarmEnabled,
 				LightboxUIIdleSeconds:         req.LightboxUIIdleSeconds,
 				ThrottledVideoSeek:            req.ThrottledVideoSeek,

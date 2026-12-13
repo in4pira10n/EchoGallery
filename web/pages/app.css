@@ -2843,31 +2843,33 @@ body.selection-mode .date-select-all {
   position: absolute;
   inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
   overflow: auto;
   background: #000;
   touch-action: none;
+  overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
 .pdf-reader.hidden { display: none; }
-.pdf-reader-spread { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: visible; transform-origin: center center; }
-.pdf-reader-spread-frame { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 0; }
+.pdf-reader-spread { position: relative; flex: none; width: 100%; min-height: 100%; display: flex; align-items: center; justify-content: center; overflow: visible; transform-origin: center center; }
+.pdf-reader-spread-frame { position: relative; flex: none; width: 100%; min-height: 100%; display: flex; align-items: center; justify-content: center; gap: 0; }
+.pdf-reader-spread-frame.is-single-long-page { align-items: flex-start; }
+.pdf-reader-page-swipe-animating { transition: translate var(--lightbox-swipe-duration, .38s) cubic-bezier(.18, .86, .22, 1); }
+.pdf-reader-transition-frame { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; background: #000; }
 .pdf-reader-page { display: block; flex: none; background: #fff; }
-.pdf-reader-page-count { position: absolute; z-index: 3; bottom: max(14px, env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); padding: 5px 10px; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; color: rgba(255,255,255,.88); background: rgba(24,24,26,.58); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); font-size: 12px; line-height: 1.25; font-variant-numeric: tabular-nums; pointer-events: none; }
-.pdf-reader-edge { position: absolute; z-index: 4; top: 0; bottom: 0; width: 25%; padding: 0; border: 0; outline: none; background: transparent; touch-action: manipulation; }
-.pdf-reader-edge:focus-visible { outline: none; }
-.pdf-reader-edge:focus-visible::after { position: absolute; top: 50%; display: grid; width: 36px; height: 52px; place-items: center; transform: translateY(-50%); border: 1px solid rgba(255,255,255,.16); border-radius: 14px; color: rgba(255,255,255,.92); background: rgba(24,24,26,.58); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); font-size: 24px; line-height: 1; }
-.pdf-reader-edge-prev { left: 0; }
-.pdf-reader-edge-prev:focus-visible::after { left: 12px; content: '‹'; }
-.pdf-reader-edge-next { right: 0; }
-.pdf-reader-edge-next:focus-visible::after { right: 12px; content: '›'; }
+.pdf-reader-page-count { position: absolute; z-index: 3; bottom: max(14px, env(safe-area-inset-bottom, 0px)); left: 50%; transform: translate(-50%, 6px); padding: 5px 10px; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; color: rgba(255,255,255,.88); background: rgba(24,24,26,.58); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); font-size: 12px; line-height: 1.25; font-variant-numeric: tabular-nums; pointer-events: none; opacity: 0; transition: opacity .2s ease, transform .2s ease; }
+.pdf-reader-page-count.is-visible { opacity: 1; transform: translate(-50%, 0); }
 .lightbox-pdf-open .lightbox-zoom-wrap,
 .lightbox-pdf-open #lb-fit-height,
-.lightbox-pdf-open .lb-nav { display: none !important; }
+.lightbox-pdf-open .lb-nav { display: grid; }
 .lightbox-pdf-open .lightbox-body,
-.lightbox-pdf-open .lightbox-media-frame { background: #000; }
+.lightbox-pdf-open .lightbox-media-frame { background: #000; touch-action: none; overscroll-behavior: contain; }
+.lightbox-pdf-open .lightbox-body.zoomed,
+.lightbox-pdf-open .lightbox-body.zoomed .lightbox-media-frame,
+.lightbox-pdf-open .lightbox-body.zoomed #lb-pdf-reader { touch-action: none; }
+html.ios-home-button-phone .lightbox-pdf-open .lb-nav { display: flex; }
 
 .lightbox-body.zoomed .lightbox-media-frame,
 .lightbox-body.zoomed .lightbox-img {

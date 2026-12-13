@@ -541,7 +541,11 @@
       "descPlaceholder": "Enter a description",
       "cancel": "Cancel",
       "confirm": "创建",
-      "emptyNameAlert": "Enter an album name"
+      "emptyNameAlert": "Enter an album name",
+      "folderTitle": "New folder",
+      "folderNameLabel": "Folder name",
+      "folderNamePlaceholder": "Enter a folder name",
+      "folderConfirm": "Create folder"
     },
     "share": {
       "title": "Share photo",
@@ -599,6 +603,10 @@
         "playback": {
           "title": "Lightbox, playback, and performance",
           "copy": "Use the built-in player and IINA shortcuts when the system player is disabled."
+        },
+        "books": {
+          "title": "Books",
+          "copy": "Choose the book filter and default page layout."
         },
         "experimental": {
           "title": "Experimental",
@@ -774,6 +782,11 @@
         "videoSectionMin": "Video section threshold",
         "minutes": "{count} minutes",
         "continueLastPosition": "Save viewing progress",
+        "showBooksFilter": "Show Books filter",
+        "showBooksFilterCopy": "Show the Books media filter in the bottom bar.",
+        "booksDefaultLayout": "Wide-screen book layout",
+        "booksOnePage": "Single page",
+        "booksTwoPage": "Two pages",
         "prefetchNeighbors": "Preload adjacent media",
         "subtitlesTitle": "Subtitles",
         "subtitlesCopy": "SRT subtitles are converted to a local WebVTT cache. Original media is unchanged.",

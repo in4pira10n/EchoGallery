@@ -1171,6 +1171,10 @@ const icons = {
   infoDateDay6: '',
   infoDateDay7: '',
   infoSize: '',
+  booksPillsAuthor: '',
+  booksPillsName: '',
+  booksPillsTotalPages: '',
+  booksPillsFormat: '',
   infoRatio: '',
   infoDimensions: '',
   infoFileSize: '',
@@ -1345,6 +1349,10 @@ const svgIconFiles = {
   infoDateDay6: 'library-info-created-day-6.svg',
   infoDateDay7: 'library-info-created-day-7.svg',
   infoSize: 'info-size.svg',
+  booksPillsAuthor: 'books-pills-author.svg',
+  booksPillsName: 'books-pills-name.svg',
+  booksPillsTotalPages: 'books-pills-total-pages.svg',
+  booksPillsFormat: 'books-pills-format.svg',
   infoRatio: 'info-ratio.svg',
   infoDimensions: 'info-dimensions.svg',
   infoFileSize: 'info-file-size.svg',
@@ -1877,7 +1885,7 @@ function renderMediaKindFilterControl(className = '') {
     { key: 'all', icon: icons.mediaAll || icons.photo, label: copyText('app.interface.s_fd83a9bda1') },
     { key: 'image', icon: icons.mediaImage || icons.photo, label: copyText('app.interface.s_f07dd3e2f1') },
     { key: 'video', icon: icons.mediaVideo || icons.play, label: copyText('app.interface.s_d4badd6343') },
-    { key: 'book', icon: icons.mediaBook || icons.mediaImage, label: copyText('app.interface.book') },
+    ...(state.showBooksFilter !== false ? [{ key: 'book', icon: icons.mediaBook || icons.mediaImage, label: copyText('app.interface.book') }] : []),
   ];
   const classes = ['topbar-media-filter'];
   if (className) classes.push(className);
@@ -3536,7 +3544,7 @@ function updateTouchPinch(e) {
     const nextZoom = Math.round((gesture.startLightboxZoom || 100) * ratio);
     const photo = state.lightboxPhotos[state.lightboxIndex];
     updateLightboxFocusPointFromPointer(point.x, point.y);
-    if (photo && !isVideoMedia(photo) && nextZoom < 100) {
+    if (photo && !isVideoMedia(photo) && !isBookMedia(photo) && nextZoom < 100) {
       setLightboxUnderzoomProgress(lightboxUnderzoomProgressForZoom(nextZoom));
     } else {
       clearLightboxUnderzoomState();
@@ -3558,7 +3566,7 @@ function endTouchPinch(e) {
   state.pinchGesture = null;
   if (gesture && gesture.context === 'lightbox') {
     const photo = state.lightboxPhotos[state.lightboxIndex];
-    if (photo && !isVideoMedia(photo)) {
+    if (photo && !isVideoMedia(photo) && !isBookMedia(photo)) {
       if (currentZoom < 75) {
         startLightboxUnderzoomExit();
         return true;
@@ -3966,10 +3974,18 @@ function endLightboxTouchDismiss(e, swipe) {
   let velocity = last && performance.now() - last.time <= 100 && last.time > first.time
     ? (last.y - first.y) / (last.time - first.time) * 1000 : 0;
   velocity = clampLightboxValue(velocity, -2500, 2500);
-  const y = Math.max(0, (last?.y ?? swipe.startY) - swipe.startY);
+  const eventY = Number(e.clientY);
+  const y = Math.max(0, (Number.isFinite(eventY) ? eventY : (last?.y ?? swipe.startY)) - swipe.startY);
   const deceleration = .995;
   const projected = y + (velocity / 1000) * deceleration / (1 - deceleration);
-  const exit = e.type !== 'pointercancel' && velocity > -100 &&
+  // iOS may cancel a captured pointer once native vertical scrolling claims
+  // the gesture. At the top of a PDF that is still the user's downward drag,
+  // so use the last tracked displacement instead of treating every cancel as
+  // an automatic snap back.
+  const cancelledAtPDFTop = e.type === 'pointercancel' &&
+    isBookMedia(state.lightboxPhotos[state.lightboxIndex]) &&
+    window.EchoGalleryPDFReader?.isAtTop();
+  const exit = (e.type !== 'pointercancel' || cancelledAtPDFTop) && velocity > -100 &&
     (y >= swipe.height * .22 || (y > 20 && velocity > 650 && projected >= swipe.height * .18));
   animateLightboxTouchDismiss(y, swipe.dismissProgress || 0, velocity, exit);
   return exit;
@@ -4241,7 +4257,7 @@ function currentLightboxMediaElement() {
 }
 function lightboxSwipePreviewURL(photo, { current = false } = {}) {
   if (!photo) return '';
-  if (isVideoMedia(photo)) return mediaThumbURL(photo);
+  if (isVideoMedia(photo) || isBookMedia(photo)) return mediaThumbURL(photo);
   if (current) {
     const img = $('#lb-img');
     if (img && img.currentSrc && img.complete) return img.currentSrc;
@@ -4406,7 +4422,8 @@ function beginLightboxSwipe(e) {
   const media = currentLightboxMediaElement();
   if (!body || !media || media.classList.contains('hidden')) return false;
   const longImage = body.classList.contains('lightbox-long-fit');
-  if (body.classList.contains('zoomed') && !longImage) return false;
+  const bookMedia = isBookMedia(photo);
+  if (body.classList.contains('zoomed') && !longImage && !bookMedia) return false;
   if (isBookMedia(photo)) {
     if (!e.target.closest('#lb-pdf-reader, .pdf-reader-spread')) return false;
   } else if (!e.target.closest('.lightbox-media-frame, #lb-img')) return false;
@@ -4422,8 +4439,9 @@ function beginLightboxSwipe(e) {
     height: Math.max(1, body.clientHeight || window.innerHeight || 1),
     dismissProgress: 0,
     longImage,
+    zoomed: body.classList.contains('zoomed'),
   };
-  if (!longImage && !isBookMedia(photo)) prepareLightboxSwipe(state.lightboxSwipe);
+  if (!longImage && !bookMedia) prepareLightboxSwipe(state.lightboxSwipe);
   if (body.setPointerCapture) {
     try { body.setPointerCapture(e.pointerId); } catch (_) {}
   }
@@ -4446,10 +4464,20 @@ function updateLightboxSwipe(e) {
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
   if (!swipe.dragging) {
-    if (!swipe.longImage && dy > 0 && absY > 10 && absY > absX * 1.06) {
+    const currentPhoto = state.lightboxPhotos[state.lightboxIndex];
+    if (isBookMedia(currentPhoto) && dy > 0 && absY >= absX * 1.06) {
       swipe.dragging = true;
       swipe.mode = 'dismiss';
-    } else {
+    } else if (isBookMedia(currentPhoto) && dy < 0 && absY >= absX * 1.06) {
+      swipe.dragging = true;
+      swipe.mode = 'pdf-scroll';
+    }
+    if (swipe.zoomed && isBookMedia(currentPhoto) && absX > absY) return false;
+    const canDismissBook = isBookMedia(currentPhoto) && swipe.touchDismiss;
+    if (!swipe.dragging && !swipe.longImage && (!isBookMedia(currentPhoto) || canDismissBook) && dy > 0 && absY > 10 && absY > absX * 1.06) {
+      swipe.dragging = true;
+      swipe.mode = 'dismiss';
+    } else if (!swipe.dragging) {
       if (absX < 8 || absX < absY * 1.04) return false;
       swipe.dragging = true;
       swipe.mode = 'horizontal';
@@ -4458,6 +4486,16 @@ function updateLightboxSwipe(e) {
   }
   const media = currentLightboxMediaElement();
   if (!media) return false;
+  if (swipe.mode === 'pdf-scroll') {
+    const reader = $('#lb-pdf-reader');
+    if (reader) {
+      const delta = swipe.lastY - e.clientY;
+      reader.scrollTop = Math.max(0, reader.scrollTop + delta);
+    }
+    swipe.lastY = e.clientY;
+    e.preventDefault(); e.stopPropagation();
+    return true;
+  }
   if (swipe.mode === 'dismiss') {
     const downY = Math.max(0, dy);
     if (swipe.touchDismiss) {
@@ -4477,8 +4515,9 @@ function updateLightboxSwipe(e) {
     e.stopPropagation();
     return true;
   }
-  const atStart = state.lightboxIndex <= 0 && dx > 0;
-  const atEnd = state.lightboxIndex >= state.lightboxPhotos.length - 1 && !lightboxCanLoadMoreForward() && dx < 0;
+  const isBook = isBookMedia(state.lightboxPhotos[state.lightboxIndex]);
+  const atStart = !isBook && state.lightboxIndex <= 0 && dx > 0;
+  const atEnd = !isBook && state.lightboxIndex >= state.lightboxPhotos.length - 1 && !lightboxCanLoadMoreForward() && dx < 0;
   const resistance = atStart || atEnd ? 0.38 : 1;
   const x = dx * resistance;
   const opacity = Math.max(0.72, 1 - Math.min(0.24, absX / swipe.width * 0.28));
@@ -4486,10 +4525,14 @@ function updateLightboxSwipe(e) {
   const direction = canRevealNeighbor ? (dx < 0 ? 1 : -1) : 0;
   swipe.horizontalDirection = direction;
   swipe.lastX = e.clientX;
-  setLightboxSwipePreviewTransform(x, false, direction);
-  media.classList.add('lightbox-swipe-active');
-  media.classList.remove('lightbox-swipe-animating');
-  media.style.setProperty('--lightbox-swipe-opacity', '0');
+  if (isBookMedia(state.lightboxPhotos[state.lightboxIndex])) {
+    window.EchoGalleryPDFReader?.setSwipeOffset(x, false);
+  } else {
+    setLightboxSwipePreviewTransform(x, false, direction);
+    media.classList.add('lightbox-swipe-active');
+    media.classList.remove('lightbox-swipe-animating');
+    media.style.setProperty('--lightbox-swipe-opacity', '0');
+  }
   e.preventDefault();
   e.stopPropagation();
   return true;
@@ -4527,13 +4570,37 @@ async function endLightboxSwipe(e, animationMs = lightboxSwipeAnimationMs) {
     }
     return false;
   }
+  if (swipe.mode === 'pdf-scroll') {
+    if (swipe.dragging) {
+      state.lightboxSwipeClickSuppressUntil = Date.now() + 260;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    return !!swipe.dragging;
+  }
   const dx = (swipe.lastX || e.clientX) - swipe.startX;
   const threshold = Math.min(88, Math.max(28, swipe.width * 0.1));
   const dir = dx < 0 ? 1 : -1;
   const cancelled = e.type === 'pointercancel';
   const photo = state.lightboxPhotos[state.lightboxIndex];
-  const canSwitch = !cancelled && Math.abs(dx) >= threshold && (isBookMedia(photo) || (dir < 0 ? state.lightboxIndex > 0 : (state.lightboxIndex < state.lightboxPhotos.length - 1 || lightboxCanLoadMoreForward())));
+  const canSwitch = !cancelled && Math.abs(dx) >= threshold && (isBookMedia(photo)
+    ? true
+    : (dir < 0 ? state.lightboxIndex > 0 : (state.lightboxIndex < state.lightboxPhotos.length - 1 || lightboxCanLoadMoreForward())));
   const media = currentLightboxMediaElement();
+  if (isBookMedia(photo)) {
+    if (!swipe.dragging || !canSwitch) {
+      window.EchoGalleryPDFReader?.setSwipeOffset(0, !!swipe.dragging);
+      if (swipe.dragging) {
+        state.lightboxSwipeClickSuppressUntil = Date.now() + 420;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return !!swipe.dragging;
+    }
+    const turned = await window.EchoGalleryPDFReader?.swipeTurn(dir, swipe.width, animationMs);
+    if (!turned) window.EchoGalleryPDFReader?.setSwipeOffset(0, true);
+    return true;
+  }
   if (!swipe.dragging || !canSwitch || !media) {
     resetLightboxSwipeVisual({ animate: !!swipe.dragging, direction: swipe.horizontalDirection || dir });
     if (swipe.dragging) {
@@ -4546,11 +4613,6 @@ async function endLightboxSwipe(e, animationMs = lightboxSwipeAnimationMs) {
   state.lightboxSwipeClickSuppressUntil = Date.now() + 520;
   e.preventDefault();
   e.stopPropagation();
-  if (isBookMedia(photo)) {
-    void window.EchoGalleryPDFReader?.turn(dir);
-    resetLightboxSwipeVisual();
-    return true;
-  }
   const finalX = dir > 0 ? -swipe.width : swipe.width;
   setLightboxSwipePreviewTransform(finalX, true, dir);
   media.classList.add('lightbox-swipe-animating');
@@ -4578,7 +4640,7 @@ function lightboxTrackpadTarget(event) {
     && !state.searchOpen && !document.querySelector('.modal-overlay.open, .context-menu')
     && state.videoProgressScrubPointerId == null && !state.pinchGesture
     && !isLightboxSwipeExcludedTarget(event.target)
-    && !!event.target?.closest?.('.lightbox-body, .lightbox-media-frame, #lb-img, #lb-video');
+    && !!event.target?.closest?.('.lightbox-body, .lightbox-media-frame, #lb-img, #lb-video, #lb-pdf-reader');
 }
 function finishLightboxTrackpad(gesture) {
   if (lightboxTrackpad !== gesture) return;
@@ -4587,7 +4649,7 @@ function finishLightboxTrackpad(gesture) {
   if (gesture.mode === 'pinch') {
     lightboxTrackpad = null;
     const photo = state.lightboxPhotos[state.lightboxIndex];
-    if (photo && !isVideoMedia(photo) && state.lightboxZoom < 75) startLightboxUnderzoomExit();
+    if (photo && !isVideoMedia(photo) && !isBookMedia(photo) && state.lightboxZoom < 75) startLightboxUnderzoomExit();
     else if (state.lightboxZoom < 100) { clearLightboxUnderzoomState(); setLightboxFit(); }
     return;
   }
@@ -4596,24 +4658,33 @@ function finishLightboxTrackpad(gesture) {
     const dx = gesture.x - swipe.startX;
     const direction = dx < 0 ? 1 : -1;
     const threshold = Math.min(88, Math.max(28, swipe.width * 0.1));
-    const canSwitch = Math.abs(dx) >= threshold && (direction < 0
-      ? state.lightboxIndex > 0
-      : state.lightboxIndex < state.lightboxPhotos.length - 1 || lightboxCanLoadMoreForward());
     const photo = state.lightboxPhotos[state.lightboxIndex];
+    const canSwitch = Math.abs(dx) >= threshold && (isBookMedia(photo)
+      ? true
+      : (direction < 0
+        ? state.lightboxIndex > 0
+        : state.lightboxIndex < state.lightboxPhotos.length - 1 || lightboxCanLoadMoreForward()));
     const token = state.lightboxPlaybackToken;
     const library = activeLibraryIdentity(state.serverSettings);
     gesture.settling = true;
     $('#lb-swipe-strip')?.style.setProperty('--lightbox-swipe-duration', '180ms');
-    setLightboxSwipePreviewTransform(canSwitch ? -direction * swipe.width : 0, true, swipe.horizontalDirection || direction);
+    if (isBookMedia(photo)) window.EchoGalleryPDFReader?.setSwipeOffset(canSwitch ? -direction * swipe.width : 0, true);
+    else setLightboxSwipePreviewTransform(canSwitch ? -direction * swipe.width : 0, true, swipe.horizontalDirection || direction);
     gesture.timer = setTimeout(async () => {
       if (lightboxTrackpad !== gesture) return;
       lightboxTrackpad = null;
-      if (swipe.revision !== lightboxSwipeRevision) return;
+      if (!isBookMedia(photo) && swipe.revision !== lightboxSwipeRevision) return;
       state.lightboxSwipe = null;
       if (canSwitch && lightboxIsInteractive() && token === state.lightboxPlaybackToken
           && photo === state.lightboxPhotos[state.lightboxIndex]
           && library === activeLibraryIdentity(state.serverSettings)) {
-        const navigated = await lbNav(direction, { swipeRevision: swipe.revision, swipePreviewURL: $(direction > 0 ? '#lb-swipe-next' : '#lb-swipe-prev')?.getAttribute('src') });
+        let navigated = false;
+        if (isBookMedia(photo)) {
+          navigated = !!(await window.EchoGalleryPDFReader?.turn(direction, { animate: false }));
+          window.EchoGalleryPDFReader?.setSwipeOffset(0, false);
+        } else {
+          navigated = await lbNav(direction, { swipeRevision: swipe.revision, swipePreviewURL: $(direction > 0 ? '#lb-swipe-next' : '#lb-swipe-prev')?.getAttribute('src') });
+        }
         if (!navigated && swipe.revision === lightboxSwipeRevision) resetLightboxSwipeVisual();
       } else if (!state.lightboxSwipe) resetLightboxSwipeVisual();
     }, 180);
@@ -4644,17 +4715,24 @@ function handleLightboxTrackpadWheel(event) {
   if (!lightboxTrackpadTarget(event) || event.deltaMode !== 0 || event.metaKey || event.altKey) return false;
   if (!Number.isFinite(event.deltaX) || !Number.isFinite(event.deltaY)) return false;
   const pinching = !!event.ctrlKey;
+  if (!pinching && isBookMedia(state.lightboxPhotos[state.lightboxIndex])
+      && Math.abs(event.deltaY) > Math.abs(event.deltaX)) return false;
   if (!pinching && $('.lightbox-body')?.classList.contains('zoomed')) return false;
   if (state.lightboxSwipe?.pointerId >= 0 || state.videoSurfaceSwipe?.pointerId >= 0) return false;
   if (!event.deltaX && !event.deltaY) return false;
   let gesture = lightboxTrackpad;
   if (gesture?.settling && !pinching && !gesture.video) {
     clearTimeout(gesture.timer);
-    const current = $('#lb-swipe-current');
-    const transform = current ? getComputedStyle(current).transform : 'none';
     let x = 0;
-    if (transform && transform !== 'none') {
-      try { x = new DOMMatrixReadOnly(transform).m41; } catch (_) {}
+    if (isBookMedia(state.lightboxPhotos[state.lightboxIndex])) {
+      const frame = $('#lb-pdf-reader .pdf-reader-spread-frame');
+      x = Number.parseFloat(frame ? getComputedStyle(frame).translate : '') || 0;
+    } else {
+      const current = $('#lb-swipe-current');
+      const transform = current ? getComputedStyle(current).transform : 'none';
+      if (transform && transform !== 'none') {
+        try { x = new DOMMatrixReadOnly(transform).m41; } catch (_) {}
+      }
     }
     gesture.x = x;
     gesture.y = 0;
@@ -4663,7 +4741,8 @@ function handleLightboxTrackpadWheel(event) {
       state.lightboxSwipe.startX = 0;
       state.lightboxSwipe.startY = 0;
     }
-    setLightboxSwipePreviewTransform(x, false, state.lightboxSwipe?.horizontalDirection || 0);
+    if (isBookMedia(state.lightboxPhotos[state.lightboxIndex])) window.EchoGalleryPDFReader?.setSwipeOffset(x, false);
+    else setLightboxSwipePreviewTransform(x, false, state.lightboxSwipe?.horizontalDirection || 0);
   }
   if (gesture && (gesture.mode === 'pinch') !== pinching) {
     resetLightboxTrackpad();
@@ -4695,7 +4774,7 @@ function handleLightboxTrackpadWheel(event) {
     gesture.y += event.deltaY;
     const zoom = Math.max(10, Math.min(500, gesture.startZoom * Math.exp(-gesture.y * .01)));
     const photo = state.lightboxPhotos[state.lightboxIndex];
-    if (!isVideoMedia(photo) && zoom < 100) setLightboxUnderzoomProgress(lightboxUnderzoomProgressForZoom(zoom));
+    if (!isVideoMedia(photo) && !isBookMedia(photo) && zoom < 100) setLightboxUnderzoomProgress(lightboxUnderzoomProgressForZoom(zoom));
     else clearLightboxUnderzoomState();
     setLightboxZoom(zoom, { fromPinch: true });
   } else {
@@ -4723,7 +4802,7 @@ function handleLightboxTrackpadGesture(event) {
   if (event.type === 'gesturechange' && Number.isFinite(event.scale)) {
     const zoom = Math.max(10, Math.min(500, gesture.startZoom * event.scale));
     const photo = state.lightboxPhotos[state.lightboxIndex];
-    if (!isVideoMedia(photo) && zoom < 100) setLightboxUnderzoomProgress(lightboxUnderzoomProgressForZoom(zoom));
+    if (!isVideoMedia(photo) && !isBookMedia(photo) && zoom < 100) setLightboxUnderzoomProgress(lightboxUnderzoomProgressForZoom(zoom));
     else clearLightboxUnderzoomState();
     setLightboxZoom(zoom, { fromPinch: true });
   }
@@ -6053,6 +6132,12 @@ function applyServerSettings(data = {}) {
   state.experimentalPrefetchNeighbors = data.experimental_prefetch_neighbors !== false;
   state.experimentalRestoreLastView = !!data.experimental_restore_last_view;
   state.continueLastVideoPosition = !!data.continue_last_video_position;
+  state.showBooksFilter = data.show_books_filter !== false;
+  state.booksDefaultTwoPage = data.books_default_two_page !== false;
+  if (!state.showBooksFilter && state.mediaKindFilter === 'book') {
+    state.mediaKindFilter = 'all';
+    localStorage.setItem(mediaKindFilterStorageKey, 'all');
+  }
   state.subtitlesEnabled = data.subtitles_enabled !== false;
   state.subtitleBottomOffset = normalizeSubtitleBottomOffset(data.subtitle_bottom_offset);
   state.serverSettings.progressive_linear_layer_enabled = data.progressive_linear_layer_enabled !== false;
@@ -6128,6 +6213,8 @@ function buildSettingsPayload() {
     experimental_prefetch_neighbors: !!state.experimentalPrefetchNeighbors,
     experimental_restore_last_view: !!state.experimentalRestoreLastView,
     continue_last_video_position: !!state.continueLastVideoPosition,
+    show_books_filter: state.showBooksFilter !== false,
+    books_default_two_page: state.booksDefaultTwoPage !== false,
     subtitles_enabled: !!state.subtitlesEnabled,
     subtitle_bottom_offset: state.subtitleBottomOffset,
     low_resource_mode: !!state.serverSettings.low_resource_mode,
@@ -6380,6 +6467,12 @@ function handleLightboxKeydown(e) {
   const activePhoto = state.lightboxPhotos[state.lightboxIndex];
   if (isBookMedia(activePhoto) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
     const binding = state.playerKeymap[keyEventToken(e)];
+    if (binding?.command === 'cycle' && binding.args[0] === 'pause') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) window.EchoGalleryPDFReader?.toggleDisplayMode();
+      return true;
+    }
     if (binding?.command === 'seek') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -6799,6 +6892,8 @@ const state = {
   searchTimer: null,
   searchAbortController: null,
   mediaKindFilter: normalizeMediaKindFilter(localStorage.getItem(mediaKindFilterStorageKey)),
+  showBooksFilter: true,
+  booksDefaultTwoPage: true,
   pwaSettings: loadPWASettings(),
   legacyVideoBookmarks: loadLegacyVideoBookmarks(),
   videoBookmarkSaveTimer: null,
@@ -11194,6 +11289,7 @@ const settingsPanelHeadIconMap = {
   display: 'settingsPanelHeadBlank3',
   lightbox: 'settingsPanelHeadLightbox',
   playback: 'settingsPanelHeadBlank4',
+  books: 'mediaBook',
   echoFrame: 'settingsPanelHeadEchoFrame',
   experimental: 'settingsPanelHeadBlank5',
   pwa: 'settingsPanelHeadBlank6',
@@ -12142,12 +12238,26 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
         <label for="settings-video-section-min"><span>${escapeHTML(settingsText('playback.videoSectionMin'))}</span><span id="settings-video-section-min-value">${escapeHTML(settingsText('playback.minutes', { count: state.videoSectionMinMinutes }))}</span></label>
         <input class="input" id="settings-video-section-min" type="range" min="1" max="240" step="1" value="${state.videoSectionMinMinutes}">
       </div>
-      ${renderSettingsToggle('settings-continue-last-video-position', settingsText('playback.continueLastPosition'), state.continueLastVideoPosition, '', true)}
+      ${renderSettingsToggle('settings-continue-last-video-position', settingsText('playback.continueLastPosition'), state.continueLastVideoPosition)}
       ${renderSettingsToggle('settings-prefetch-neighbors', settingsText('playback.prefetchNeighbors'), state.experimentalPrefetchNeighbors)}
       <div class="settings-actions settings-actions-equal">
         ${canRunServerTasksUI ? `<button class="btn" id="settings-refresh-video-thumbs-btn">${escapeHTML(settingsText('playback.refreshVideoThumbs'))}</button>` : ''}
         ${canRunServerTasksUI ? `<button class="btn" id="settings-playback-cache-btn" type="button">${escapeHTML(settingsText('playback.playbackCache'))}</button>` : ''}
         ${canRunServerTasksUI ? `<button class="btn" id="settings-backfill-exif-btn" type="button">${escapeHTML(settingsText('playback.backfillExif'))}</button>` : ''}
+      </div>
+    </div>
+  </section>
+
+  <section class="card settings-panel settings-panel-books">
+    ${renderSettingsPanelHeader(settingsText('sections.books.title'), settingsText('sections.books.copy'), settingsPanelHeadIconMap.books)}
+    <div class="settings-group">
+      ${renderSettingsToggle('settings-show-books-filter', settingsText('playback.showBooksFilter'), state.showBooksFilter !== false, settingsText('playback.showBooksFilterCopy'))}
+      <div class="settings-control">
+        <label for="settings-books-default-layout"><span>${escapeHTML(settingsText('playback.booksDefaultLayout'))}</span><span>${escapeHTML(state.booksDefaultTwoPage ? settingsText('playback.booksTwoPage') : settingsText('playback.booksOnePage'))}</span></label>
+        <select class="input" id="settings-books-default-layout">
+          <option value="one" ${state.booksDefaultTwoPage ? '' : 'selected'}>${escapeHTML(settingsText('playback.booksOnePage'))}</option>
+          <option value="two" ${state.booksDefaultTwoPage ? 'selected' : ''}>${escapeHTML(settingsText('playback.booksTwoPage'))}</option>
+        </select>
       </div>
     </div>
   </section>
@@ -12526,6 +12636,18 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
     setSettingsDirty();
   });
   $('#settings-continue-last-video-position').addEventListener('change', e => { state.continueLastVideoPosition = !!e.target.checked; setSettingsDirty(); });
+  $('#settings-show-books-filter')?.addEventListener('change', e => {
+    state.showBooksFilter = !!e.target.checked;
+    if (!state.showBooksFilter && state.mediaKindFilter === 'book') state.mediaKindFilter = 'all';
+    setSettingsDirty();
+    $$('[data-media-kind-filter="book"]').forEach(button => { button.hidden = !state.showBooksFilter; });
+    if (state.view !== 'settings') renderView();
+  });
+  $('#settings-books-default-layout')?.addEventListener('change', e => {
+    state.booksDefaultTwoPage = e.target.value === 'two';
+    e.target.closest('.settings-control')?.querySelector('label span:last-child')?.replaceChildren(document.createTextNode(state.booksDefaultTwoPage ? settingsText('playback.booksTwoPage') : settingsText('playback.booksOnePage')));
+    setSettingsDirty();
+  });
   $('#settings-prefetch-neighbors').addEventListener('change', e => { setExperimentalSetting('prefetchNeighbors', e.target.checked); setSettingsDirty(); });
   $('#settings-subtitles-enabled')?.addEventListener('change', e => { state.subtitlesEnabled = !!e.target.checked; setSettingsDirty(); if ($('#lb-video')) loadLightboxSubtitles($('#lb-video'), state.lightboxPhotos[state.lightboxIndex]); });
   $('#settings-subtitle-bottom-offset')?.addEventListener('input', e => {
@@ -13758,16 +13880,15 @@ function buildLightboxInfoItems(photo) {
   if (isBookMedia(photo)) {
     const metadata = photo.exif && typeof photo.exif === 'object' ? photo.exif : {};
     const pageCount = Number(photo.page_count || metadata.pdf_page_count) || 0;
+    const createdAt = formatPDFCreationDate(metadata.pdf_creation_date);
+    const createdWeekday = mediaWeekdayIndex(createdAt);
+    const createdDateIcon = createdWeekday ? (icons[`infoDateDay${createdWeekday}`] || icons.infoDate) : icons.infoDate;
     return compactInfoItems([
-      [icons.mediaBook || icons.mediaImage, copyText('app.lightbox.format'), window.EchoGalleryLightbox.mediaFormatLabel(photo.original_name, photo.mime_type), 'info_format'],
-      [icons.infoDimensions, copyText('app.lightbox.pdfPages'), pageCount ? copyText('app.lightbox.pdfPagesCount', { count: pageCount }) : '', 'info_pdf_pages'],
-      [icons.infoDate, copyText('app.lightbox.pdfTitle'), metadata.pdf_title, 'info_pdf_title'],
-      [icons.albumCardUser, copyText('app.lightbox.pdfAuthor'), metadata.pdf_author, 'info_pdf_author'],
-      [icons.infoDimensions, copyText('app.lightbox.pdfSubject'), metadata.pdf_subject, 'info_pdf_subject'],
-      [icons.infoDate, copyText('app.lightbox.pdfCreated'), formatPDFCreationDate(metadata.pdf_creation_date), 'info_pdf_created'],
-      [icons.infoDimensions, copyText('app.lightbox.pdfKeywords'), metadata.pdf_keywords, 'info_pdf_keywords'],
-      [icons.infoDimensions, copyText('app.lightbox.pdfCreator'), metadata.pdf_creator, 'info_pdf_creator'],
-      [icons.infoDimensions, copyText('app.lightbox.pdfProducer'), metadata.pdf_producer, 'info_pdf_producer'],
+      [icons.booksPillsFormat, copyText('app.lightbox.format'), window.EchoGalleryLightbox.mediaFormatLabel(photo.original_name, photo.mime_type), 'info_format'],
+      [icons.booksPillsTotalPages, copyText('app.lightbox.pdfPages'), pageCount ? copyText('app.lightbox.pdfPagesCount', { count: pageCount }) : '', 'info_pdf_pages'],
+      [icons.booksPillsName, copyText('app.lightbox.pdfTitle'), metadata.pdf_title, 'info_pdf_title'],
+      [icons.booksPillsAuthor, copyText('app.lightbox.pdfAuthor'), metadata.pdf_author, 'info_pdf_author'],
+      [createdDateIcon, copyText('app.lightbox.pdfCreated'), createdAt, 'info_pdf_created'],
       [icons.infoSize, copyText('app.interface.s_fd20702c73'), formatSizeMB(photo.size), 'info_size'],
     ]);
   }
@@ -13855,6 +13976,7 @@ function retryThumbnailLoad(imageEl, photo) {
 }
 
 function prefetchPhotosForLightboxIntent(listRef, index) {
+  if (isBookMedia(listRef?.[index])) return;
   if (!$('#lightbox')?.classList.contains('open')) {
     queueMediaPrefetch(listRef, index);
     if (mediaLoadRuntime) mediaLoadRuntime.intentID = Number(listRef?.[index]?.id);
@@ -15989,18 +16111,24 @@ async function focusPendingAlbumPhoto(options = {}) {
 // ── 相册列表 ──────────────────────────────────────────
 async function renderAlbums() {
   $('#topbar-title').textContent = copyText('app.interface.s_c657c81e6b');
+  const createLabel = state.albumKindFilter === 'folder' ? copyText('app.createAlbum.folderTitle') : copyText('app.interface.s_0d7af6be71');
   $('#topbar-leading').innerHTML = renderTopbarLeadingGroup([
-    renderTopbarGlassButton({ id: 'new-album-btn', icon: icons.topbarNewAlbum, label: copyText('app.interface.s_0d7af6be71'), variant: 'accent' }),
+    renderTopbarGlassButton({ id: 'new-album-btn', icon: icons.topbarNewAlbum, label: createLabel, variant: 'accent' }),
   ]);
   $('#topbar-meta').innerHTML = renderAlbumViewModeControl() + renderAlbumKindFilterControl();
   $('#topbar-actions').innerHTML = '';
   const newAlbumButton = $('#new-album-btn');
   const smartFilterActive = state.albumKindFilter === 'smart';
-  newAlbumButton.title = smartFilterActive
+  newAlbumButton.title = state.albumKindFilter === 'folder' ? copyText('app.createAlbum.folderTitle') : smartFilterActive
     ? copyText('app.interface.s_e110c63ea2')
     : copyText('app.interface.s_eb7dc6da9a');
-  newAlbumButton.setAttribute('aria-label', smartFilterActive ? copyText('app.interface.s_e110c63ea2') : copyText('app.interface.s_0d7af6be71'));
+  newAlbumButton.setAttribute('aria-label', state.albumKindFilter === 'folder' ? copyText('app.createAlbum.folderTitle') : smartFilterActive ? copyText('app.interface.s_e110c63ea2') : copyText('app.interface.s_0d7af6be71'));
   newAlbumButton.addEventListener('click', event => {
+    if (state.albumKindFilter === 'folder') {
+      event.preventDefault();
+      openCreateFolderModal();
+      return;
+    }
     if (event.altKey || state.albumKindFilter === 'smart') {
       event.preventDefault();
       openSmartAlbumModal();
@@ -18075,6 +18203,9 @@ function closeLightbox() {
   lightboxImagePress = lightboxImageTap = null;
   lightboxImageTapClickUntil = 0;
   state.lightboxSuppressLoading = false;
+  // Save before destroying the PDF reader: hide() resets its current page.
+  saveCurrentVideoResumePosition({ quiet: true });
+  flushPendingVideoPlaybackPreference(undefined, { keepalive: true });
   cancelVideoSoundtrackRequest($('#lb-video'));
   window.EchoGalleryDanmaku?.stop();
   window.EchoGalleryPDFReader?.hide();
@@ -18108,8 +18239,6 @@ function closeLightbox() {
   setLightboxMediaLoading(false);
   resetLightboxFocusPoint();
   resetLightboxTemporaryZoom();
-  saveCurrentVideoResumePosition({ quiet: true });
-  flushPendingVideoPlaybackPreference();
   syncTouchPlaybackButton(null, null);
   clearLightboxMediaSession();
   const video = $('#lb-video');
@@ -18543,6 +18672,7 @@ function lbRender(options = {}) {
         previousLabel: copyText('app.lightbox.pdfPreviousPage'),
         nextLabel: copyText('app.lightbox.pdfNextPage'),
         pageNumber: state.continueLastVideoPosition ? Number(p.reading_page) || 1 : 1,
+        defaultTwoPage: state.booksDefaultTwoPage !== false,
       }).then(pageCount => {
         if (state.lightboxPlaybackToken !== renderToken || !$('#lightbox')?.classList.contains('open')) return;
         setLightboxMediaLoading(false);
@@ -18636,7 +18766,7 @@ function lbRender(options = {}) {
   if (state.slideshowPlaying) scheduleSlideshowStep();
   previousMediaHandle?.release(); previousPreviewHandle?.release();
   cancelMediaPrefetch();
-  if (!state.slideshowPlaying) prefetchAdjacentMedia();
+  if (!state.slideshowPlaying && !isBookMedia(p)) prefetchAdjacentMedia();
   renderLightboxInfo(p);
   if (isVideoMedia(p) && !isRootDebugMedia(p)) {
     void ensureDanmakuMatches().then(syncDanmakuLightboxInfo).catch(() => {});
@@ -18686,6 +18816,7 @@ function finishLightboxFavoriteKeyHold() {
 }
 function prefetchAdjacentMedia() {
   if (!lightboxIsInteractive()) return;
+  if (isBookMedia(state.lightboxPhotos[state.lightboxIndex])) return;
   queueMediaPrefetch(state.lightboxPhotos, state.lightboxIndex);
 }
 function warmLightboxIndex(index) {
@@ -19829,6 +19960,12 @@ function openCreateAlbumModal(afterCreate = null, smartAlbum = null) {
   const modal = $('#create-album-modal');
   modal._afterCreate = typeof afterCreate === 'function' ? afterCreate : null;
   modal.dataset.duplicateSmartAlbumId = smartAlbum ? String(smartAlbum.id) : '';
+  modal.dataset.createFolder = '';
+  $('#create-album-title').textContent = copyText('app.createAlbum.title');
+  $('#create-album-modal .settings-control label span').textContent = copyText('app.createAlbum.nameLabel');
+  $('#confirm-album-btn .library-editor-action-label').textContent = copyText('app.createAlbum.confirm');
+  $('#album-desc-input').closest('.settings-control').hidden = false;
+  $('#album-name-input').placeholder = copyText('app.createAlbum.namePlaceholder');
   modal.classList.add('open');
   $('#album-name-input').value = smartAlbum
     ? copyText('app.interface.runtime.duplicateSmartAlbumName', { name: Array.from(smartAlbum.name || '').slice(0, 40).join('') })
@@ -19838,6 +19975,22 @@ function openCreateAlbumModal(afterCreate = null, smartAlbum = null) {
     modal._afterCreate = null;
     modal.classList.remove('open');
   };
+  $('#confirm-album-btn').onclick = createAlbum;
+}
+function openCreateFolderModal() {
+  if (!canWriteMedia()) return forbidVisitorAction();
+  const modal = $('#create-album-modal');
+  modal._afterCreate = null;
+  modal.dataset.duplicateSmartAlbumId = '';
+  modal.dataset.createFolder = 'true';
+  modal.classList.add('open');
+  $('#create-album-title').textContent = copyText('app.createAlbum.folderTitle');
+  $('#create-album-modal .settings-control label span').textContent = copyText('app.createAlbum.folderNameLabel');
+  $('#confirm-album-btn .library-editor-action-label').textContent = copyText('app.createAlbum.folderConfirm');
+  $('#album-name-input').value = '';
+  $('#album-name-input').placeholder = copyText('app.createAlbum.folderNamePlaceholder');
+  $('#album-desc-input').closest('.settings-control').hidden = true;
+  $('#cancel-album-btn').onclick = () => { modal.dataset.createFolder = ''; modal.classList.remove('open'); };
   $('#confirm-album-btn').onclick = createAlbum;
 }
 function openEditAlbumModal(album = state.currentAlbum) {
@@ -19858,6 +20011,17 @@ async function createAlbum() {
   const name = $('#album-name-input').value.trim();
   if (!name) { alert(copyText('app.createAlbum.emptyNameAlert')); return; }
   try {
+    if (modal.dataset.createFolder === 'true') {
+      await withButtonBusy($('#confirm-album-btn'), copyText('app.interface.commonSaving'), () => api.post('/api/media/folders', { name }));
+      modal.dataset.createFolder = '';
+      modal.classList.remove('open');
+      invalidateAlbumListState();
+      state.albums = await api.get('/api/media/albums');
+      state.albumsLoaded = true;
+      clearAlbumChildrenIndex();
+      await renderAlbums();
+      return;
+    }
     const duplicateID = Number(modal.dataset.duplicateSmartAlbumId || 0);
     const payload = { name, description: $('#album-desc-input').value.trim() };
     if (duplicateID) payload.duplicate_smart_album_id = duplicateID;
