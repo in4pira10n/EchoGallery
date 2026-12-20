@@ -53,3 +53,35 @@ func TestVideoAudioTrackPreferenceSurvivesOtherUpdatesAndReopen(t *testing.T) {
 		t.Fatalf("selection not replaced: pref=%+v err=%v", pref, err)
 	}
 }
+
+func TestBookBookmarkSlotsPreserveReadingProgress(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	photo := makePhoto(1, time.Now())
+	photo.MediaKind = storage.MediaKindBook
+	if err := db.SavePhoto(photo); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveBookReadingPage(photo.ID, 4); err != nil {
+		t.Fatal(err)
+	}
+	for _, bookmark := range []storage.VideoPlaybackBookmark{
+		{Slot: 1, Page: 5}, {Slot: 10, Page: 12, Name: "Chapter 2"},
+		{Slot: 1, Page: 7}, {Slot: 1},
+	} {
+		if err := db.SaveBookBookmark(photo.ID, bookmark); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SaveBookReadingPage(photo.ID, 9); err != nil {
+		t.Fatal(err)
+	}
+	pref, err := db.GetVideoPlaybackPreference(photo.ID, 1)
+	want := []storage.VideoPlaybackBookmark{{Slot: 10, Page: 12, Name: "Chapter 2"}}
+	if err != nil || pref == nil || pref.ReadingPage != 9 || !reflect.DeepEqual(pref.Bookmarks, want) {
+		t.Fatalf("unexpected book preferences: %+v, %v", pref, err)
+	}
+}

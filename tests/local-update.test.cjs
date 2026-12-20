@@ -31,8 +31,10 @@ test('update panel uses localized states, real library avatars and escapes ident
   assert.ok(!html.includes('undefined'));
   run('localUpdateUI.source = "github"');
   const github = run('renderLocalUpdatePanel()');
-  assert.ok(github.includes(en.githubUnavailable));
-  assert.ok(!github.includes('id="settings-run-update-btn"'));
+  assert.ok(github.includes('id="settings-check-update-btn"'));
+  assert.ok(github.includes('id="settings-run-update-btn"'));
+  assert.ok(!github.includes('id="settings-update-package-dir"'));
+  assert.equal(run('updateOperationURL("check")'), '/api/settings/local-update/check?source=github');
 });
 
 test('all update panel keys exist in both catalogs', () => {

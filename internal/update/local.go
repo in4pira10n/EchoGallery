@@ -233,6 +233,10 @@ func StartLocalUpdate(cfg LocalUpdateConfig, options StartOptions) (ApplyResult,
 		cleanup()
 		return ApplyResult{}, errors.New("update package, configuration or installations changed; check again")
 	}
+	return startPreparedUpdate(prepared, cleanup, result, options)
+}
+
+func startPreparedUpdate(prepared preparedPackage, cleanup func(), result CheckResult, options StartOptions) (ApplyResult, error) {
 	if len(options.SelectedTargets) > 0 {
 		selected := map[string]bool{}
 		for _, p := range options.SelectedTargets {
@@ -494,6 +498,11 @@ func comparePackage(cfg LocalUpdateConfig, prepared preparedPackage) (CheckResul
 		PackageUpdaterName: prepared.UpdaterBinName, PackageHash: prepared.MainHash,
 		Targets: targets, Warnings: warnings,
 	}
+	return comparePreparedTargets(result, prepared, false)
+}
+
+func comparePreparedTargets(result CheckResult, prepared preparedPackage, versionOnly bool) (CheckResult, error) {
+	result.Compared, result.Updatable, result.SkippedMissing = 0, 0, 0
 	for i := range result.Targets {
 		status := &result.Targets[i]
 		status.PackageHash = prepared.MainHash
@@ -503,6 +512,10 @@ func comparePackage(cfg LocalUpdateConfig, prepared preparedPackage) (CheckResul
 			result.SkippedMissing++
 			continue
 		}
+		result.Compared++
+		if versionOnly && !status.NeedsUpdate {
+			continue
+		}
 		status.CurrentUpdater = filepath.Join(filepath.Dir(status.Path), prepared.UpdaterBinName)
 		currentHash, err := fileSHA256(status.Path)
 		if err != nil {
@@ -510,11 +523,10 @@ func comparePackage(cfg LocalUpdateConfig, prepared preparedPackage) (CheckResul
 		}
 		status.CurrentHash = currentHash
 		status.CurrentUpdaterHash, _ = fileSHA256(status.CurrentUpdater)
-		status.NeedsUpdate = currentHash != prepared.MainHash || status.CurrentUpdaterHash != prepared.UpdaterHash
-		if isDowngrade(prepared.Version, prepared.VersionCode, status.CurrentVersion, status.CurrentVersionCode) {
-			status.NeedsUpdate = false
+		if !versionOnly {
+			status.NeedsUpdate = (currentHash != prepared.MainHash || status.CurrentUpdaterHash != prepared.UpdaterHash) &&
+				!isDowngrade(prepared.Version, prepared.VersionCode, status.CurrentVersion, status.CurrentVersionCode)
 		}
-		result.Compared++
 		if status.NeedsUpdate {
 			result.Updatable++
 		}

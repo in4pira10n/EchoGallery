@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -674,3 +675,18 @@ func (m *mockRepo) DeleteShareLink(id int64, userID int64) error {
 }
 
 func (m *mockRepo) Close() error { return nil }
+
+func (m *mockRepo) SaveBookBookmark(photoID int64, bookmark storage.VideoPlaybackBookmark) error {
+	key := fmt.Sprintf("%d:1", photoID)
+	if m.playbackPrefs[key] == nil {
+		m.playbackPrefs[key] = &storage.VideoPlaybackPreference{PhotoID: photoID, Volume: 1}
+	}
+	pref := m.playbackPrefs[key]
+	pref.Bookmarks = slices.DeleteFunc(pref.Bookmarks, func(existing storage.VideoPlaybackBookmark) bool {
+		return existing.Slot == bookmark.Slot
+	})
+	if bookmark.Page > 0 {
+		pref.Bookmarks = append(pref.Bookmarks, bookmark)
+	}
+	return nil
+}

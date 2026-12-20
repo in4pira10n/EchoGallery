@@ -20,7 +20,9 @@ update_package_path = ''
 
 已知版本与构建编号不会降级：语义版本相同的情况下也会比较内部构建编号。若目标程序或更新包没有构建编号，则退回文件校验值比较，无法保证同版本构建的先后顺序。可用实例列表显示各 Gallery 当前构建编号，检查后同时显示所选包的构建编号。检查结果绑定配置、所选包和目标程序/更新器；更新前有变动时须重新检查。各目标在实际替换前再次检查文件内容。更新会重启当前服务；其他正在运行的实例须自行停止以避免文件占用。
 
-GitHub 来源保留在界面，当前明确显示暂未开放，不会回退为本地更新。
+选择 GitHub 来源时，检查只请求官方仓库最新的稳定 Release 元数据，比较正式版本标签（如 `v3.1.1`）与各安装的版本。同版本的构建编号仍可用于本地更新。GitHub 模式会把当前运行的服务加入可选安装，无法识别正式版本的安装可通过本地包更新。
+
+确认更新后才下载与服务端平台匹配的附件，校验 GitHub 提供的 SHA-256、附件内的版本与平台以及两份程序的校验值。发行时使用构建脚本生成的附件名，例如 `EchoGallery_windows_amd64_v3.1.1.zip`、`EchoGallery_macos_arm64_v3.1.1.tar.gz`。
 
 资源库设置中的日期、最近扫描时间、容量、照片数、视频数和不支持媒体数会写入应用目录旁的 `library_metrics.json`。进入当前资源库时只重新读取该资源库的 `.echogallery/metadata.sqlite` 并更新对应条目，其他资源库直接使用 JSON 缓存；批量任务完成后也会刷新已完成资源库的条目。
 
@@ -44,6 +46,6 @@ go run ./cmd/echogallery-manifest -dir <发行目录> -version v3.0.0 -os window
 
 ## 版本信息
 
-版本名内置于 `internal/update/catalog.go` 的 `VersionName`，当前为 GitHub Release 标题 `EchoGallery v3.0.0 : Nice to Meet You`。发布新版本时更新此值；运行时不请求 GitHub。
+版本名内置于 `internal/update/catalog.go` 的 `VersionName`，当前为 GitHub Release 标题 `EchoGallery v3.0.0 : Nice to Meet You`。发布新版本时更新此值。
 
 `Version` 保存用于更新比较的语义版本，`VersionCode` 为独立构建编号。构建脚本按北京时间生成 `v3.0.0buildYYYYMMDDHHmm` 并注入主程序及更新器；manifest 工具从主程序读取编号并写入 manifest，同时检查两个程序的编号一致。同一次构建使用同一个编号，压缩包文件名也包含该编号，界面分开展示版本名与版本编号。

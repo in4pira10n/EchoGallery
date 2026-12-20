@@ -208,12 +208,19 @@ type favoriteRequest struct {
 }
 
 type videoPlaybackPreferenceRequest struct {
-	Volume      *float64                           `json:"volume"`
-	Muted       *bool                              `json:"muted"`
-	ResumeTime  *int64                             `json:"resume_time"`
-	ReadingPage *int                               `json:"reading_page"`
-	Bookmarks   *[]storage.VideoPlaybackBookmark   `json:"bookmarks"`
-	AudioTrack  *storage.VideoAudioTrackPreference `json:"audio_track"`
+	Volume       *float64                           `json:"volume"`
+	Muted        *bool                              `json:"muted"`
+	ResumeTime   *int64                             `json:"resume_time"`
+	ReadingPage  *int                               `json:"reading_page"`
+	BookBookmark *bookBookmarkRequest               `json:"book_bookmark"`
+	Bookmarks    *[]storage.VideoPlaybackBookmark   `json:"bookmarks"`
+	AudioTrack   *storage.VideoAudioTrackPreference `json:"audio_track"`
+}
+
+type bookBookmarkRequest struct {
+	Slot int    `json:"slot" binding:"gte=1,lte=10"`
+	Page *int   `json:"page" binding:"required,gte=0"`
+	Name string `json:"name" binding:"max=256"`
 }
 
 type thumbnailWarmRequest struct {
@@ -367,6 +374,7 @@ func NewRouterWithStaticWithLifecycleAndBuild(cfg *config.Config, staticFS fs.FS
 	r.POST("/api/auth/session/release", handlePageSessionRelease(cfg, options))
 	r.GET("/api/settings", authRequired, handleGetSettings(cfg, libraryHooks))
 	r.GET("/api/settings/libraries", authRequired, handleGetSettingsLibraries(cfg, libraryHooks))
+	r.PUT("/api/settings/active-library", authRequired, handleSelectActiveLibrary(cfg, libraryHooks))
 	r.PUT("/api/settings", authRequired, handleUpdateSettings(cfg, libraryHooks))
 	r.GET("/api/settings/transfer/export", authRequired, adminOrRootRequired, handleExportConfigTransfer(cfg))
 	r.POST("/api/settings/transfer/import", authRequired, adminOrRootRequired, handleImportConfigTransfer(cfg, restart))
@@ -456,7 +464,10 @@ func NewRouterWithStaticWithLifecycleAndBuild(cfg *config.Config, staticFS fs.FS
 		media.GET("/timeline/before", handleListTimelineMediaBefore(cfg, registrar))
 		media.GET("/timeline/locate", handleLocateTimelineMedia(cfg, registrar))
 		media.GET("/search", handleSearchMedia(cfg, registrar))
-		media.GET("/random", handleListRandomMedia(cfg, registrar))
+		randomAlbum := newRandomAlbumSession()
+		media.GET("/random", handleListRandomMedia(cfg, registrar, randomAlbum.seed))
+		media.GET("/random/position", randomAlbum.handlePosition(cfg, registrar))
+		media.PUT("/random/position", randomAlbum.handlePosition(cfg, registrar))
 		media.POST("/thumbnails/warm", handleWarmVisibleThumbnails(cfg, registrar))
 		media.POST("/:id/thumbnail/refresh", adminRequired, handleRefreshVideoThumbnail(cfg, registrar))
 		media.POST("/:id/playback-error", handleReportPlaybackError(cfg, registrar))
@@ -1431,8 +1442,28 @@ func handleSaveVideoPlaybackPreference(cfg *config.Config, registrar interface{}
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求体"})
 			return
 		}
-		if req.Bookmarks != nil && currentUserRole(cfg, currentUsername(c)) != config.UserRoleAdmin {
+		if (req.Bookmarks != nil || req.BookBookmark != nil) && currentUserRole(cfg, currentUsername(c)) != config.UserRoleAdmin {
 			c.JSON(http.StatusForbidden, gin.H{"error": "访客用户无权执行此操作"})
+			return
+		}
+		if req.BookBookmark != nil {
+			bookSaver, ok := any(scopedRegistrar).(interface {
+				SaveBookBookmark(photoID, userID int64, bookmark storage.VideoPlaybackBookmark) error
+			})
+			if !ok {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "book bookmark service is unavailable"})
+				return
+			}
+			bookmark := storage.VideoPlaybackBookmark{
+				Slot: req.BookBookmark.Slot,
+				Page: *req.BookBookmark.Page,
+				Name: req.BookBookmark.Name,
+			}
+			if err := bookSaver.SaveBookBookmark(id, libraryUserID, bookmark); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			c.Status(http.StatusNoContent)
 			return
 		}
 		if req.ReadingPage != nil {
@@ -2296,9 +2327,6 @@ func generateThumbnailOnDemand(ctx context.Context, cfg *config.Config, registra
 	if thumbPath != "" {
 		return thumbPath, nil
 	}
-	if legacyOnly, ok := registrar.(interface{ LegacyThumbnailReadOnly() bool }); ok && legacyOnly.LegacyThumbnailReadOnly() {
-		return "", fmt.Errorf("旧版缩略图仅可读取，请从设置页启动缩略图构建")
-	}
 	previewSize := cfg.ThumbnailSize
 	preferredThumbPath := registrar.ThumbnailPath(photo)
 	if photo.MediaKind == storage.MediaKindBook {
@@ -2306,6 +2334,9 @@ func generateThumbnailOnDemand(ctx context.Context, cfg *config.Config, registra
 			return "", err
 		}
 		return resolveExistingThumbnailPath(preferredThumbPath), nil
+	}
+	if legacyOnly, ok := registrar.(interface{ LegacyThumbnailReadOnly() bool }); ok && legacyOnly.LegacyThumbnailReadOnly() {
+		return "", fmt.Errorf("旧版缩略图仅可读取，请从设置页启动缩略图构建")
 	}
 	if photo.MediaKind == storage.MediaKindVideo {
 		if err := media.GeneratePoster(registrar.MediaPath(photo), preferredThumbPath, previewSize); err != nil {
@@ -2402,6 +2433,9 @@ func handleServeThumbnailFile(cfg *config.Config, registrar videoRegistrar) gin.
 				}
 				c.File(registrar.MediaPath(photo))
 				return
+			}
+			if photo.MediaKind == storage.MediaKindBook && thumbErr != nil && c.Request.Context().Err() == nil {
+				_ = c.Error(fmt.Errorf("render PDF thumbnail %s: %w", photo.UUID, thumbErr))
 			}
 			c.JSON(http.StatusNotFound, gin.H{"error": "缩略图不存在"})
 			return
@@ -3000,7 +3034,7 @@ func handleSearchMedia(cfg *config.Config, registrar videoRegistrar) gin.Handler
 	}
 }
 
-func handleListRandomMedia(cfg *config.Config, registrar videoRegistrar) gin.HandlerFunc {
+func handleListRandomMedia(cfg *config.Config, registrar videoRegistrar, albumSeed int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		registrar := requestRegistrar(c, registrar)
 		if registrar == nil {
@@ -3017,6 +3051,16 @@ func handleListRandomMedia(cfg *config.Config, registrar videoRegistrar) gin.Han
 			if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil {
 				seed = parsed
 			}
+		}
+		randomAlbum := c.Query("random_album") == "1"
+		cursor := c.Query("cursor")
+		if randomAlbum {
+			c.Header("Cache-Control", "no-store")
+			if (cursor != "" || c.Query("start_uuid") != "") && seed != albumSeed {
+				randomAlbumRestarted(c)
+				return
+			}
+			seed = albumSeed
 		}
 		var albumIDs []int64
 		if raw := strings.TrimSpace(c.Query("album_ids")); raw != "" {
@@ -3039,16 +3083,25 @@ func handleListRandomMedia(cfg *config.Config, registrar videoRegistrar) gin.Han
 			AlbumIDs:     albumIDs,
 			UserID:       userID,
 			Seed:         seed,
-			Cursor:       c.Query("cursor"),
+			Cursor:       cursor,
+			StartUUID:    c.Query("start_uuid"),
 			Limit:        mediaPageLimit(c),
-			SkipTotal:    strings.TrimSpace(c.Query("cursor")) != "",
+			SkipTotal:    strings.TrimSpace(cursor) != "",
 			MediaKind:    mediaSearchKind(c),
 		})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, enrichPhotoPageThumbnailFields(registrar, page))
+		page = enrichPhotoPageThumbnailFields(registrar, page)
+		if randomAlbum {
+			c.JSON(http.StatusOK, struct {
+				*storage.PhotoPage
+				Seed int64 `json:"seed"`
+			}{page, seed})
+			return
+		}
+		c.JSON(http.StatusOK, page)
 	}
 }
 

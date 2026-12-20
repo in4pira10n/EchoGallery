@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,6 +127,16 @@ func renderFirstPDFPage(ctx context.Context, sourcePath, pngPath string, maxEdge
 			failures = append(failures, fmt.Sprintf("pdftoppm: %v %s", runErr, strings.TrimSpace(string(output))))
 		}
 	}
+	if runtime.GOOS == "windows" && ctx.Err() == nil {
+		_ = os.Remove(pngPath)
+		if err := renderSystemPDFPage(ctx, sourcePath, pngPath, maxEdge); err != nil {
+			failures = append(failures, err.Error())
+		} else if info, err := os.Stat(pngPath); err == nil && info.Size() > 0 {
+			return nil
+		} else {
+			failures = append(failures, "Windows PDF renderer produced no output")
+		}
+	}
 	for _, name := range []string{"gs", "gswin64c", "gswin32c"} {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -136,8 +147,10 @@ func renderFirstPDFPage(ctx context.Context, sourcePath, pngPath string, maxEdge
 		}
 		geometry, err := pdfPageRasterGeometry(sourcePath, maxEdge)
 		if err != nil {
-			return fmt.Errorf("read first PDF page geometry: %w", err)
+			failures = append(failures, fmt.Sprintf("read first PDF page geometry: %v", err))
+			break
 		}
+		_ = os.Remove(pngPath)
 		args := []string{"-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-dFirstPage=1", "-dLastPage=1",
 			"-r72", "-dUseCropBox", "-dFIXEDMEDIA", "-dPDFFitPage", "-g" + geometry, "-sOutputFile=" + pngPath, sourcePath}
 		output, runErr := exec.CommandContext(ctx, executable, args...).CombinedOutput()

@@ -1139,5 +1139,8 @@ func (s *PhotoService) SaveBookReadingPage(photoID, userID int64, page int) erro
 	if page < 1 || photo.PageCount > 0 && page > photo.PageCount {
 		return fmt.Errorf("invalid book page")
 	}
-	return s.repo.SaveBookReadingPage(photoID, page)
+	if err := s.repo.SaveBookReadingPage(photoID, page); err != nil {
+		return err
+	}
+	return s.scheduleAlbumDatabaseSync()
 }

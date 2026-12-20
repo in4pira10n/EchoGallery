@@ -412,6 +412,7 @@
         const metadata = item.exif || item.target_exif || {};
         const pages = Number(item.page_count || item.target_page_count || metadata.pdf_page_count) || 0;
         window.EchoGalleryPDFReader?.load(byID('lb-pdf-reader'), url, {
+          fileSize: item.size || item.target_size,
           previousLabel: copyText('pdfPreviousPage'),
           nextLabel: copyText('pdfNextPage'),
         }).then(pageCount => {

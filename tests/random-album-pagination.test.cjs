@@ -15,8 +15,9 @@ function harness(fetchPage) {
     randomAlbumWarmCandidates:items=>items, requestVisibleThumbnailWarmup(){},
     maybeLoadMoreImmediately:(id,load,can)=>scheduled.push({load,can}),
     copyText:key=>key,
+    $:()=>null,
   });
-  vm.runInContext(extract('canLoadMoreRandomAlbum')+'\n'+extract('loadMoreRandomAlbum'),context);
+  vm.runInContext(['updateRandomAlbumSeed', 'canLoadMoreRandomAlbum', 'loadMoreRandomAlbum'].map(extract).join('\n'),context);
   return {state,context,scheduled};
 }
 test('sparse pages continue and later pages with omitted totals retain the first total',async()=>{
@@ -73,4 +74,21 @@ test('invalid cursor progression is retryable rather than looping or finishing e
   assert.equal(h.state.randomAlbumLoadError,true);
   assert.equal(h.state.randomAlbumCursor,'same');
   assert.equal(h.state.randomAlbumPhotos.length,0);
+});
+
+test('a restart reloads the album without appending to an old cursor', async () => {
+  const h = harness(async () => { throw { reason: 'random_album_restarted' }; });
+  h.state.randomAlbumCursor = 'old';
+  h.state.randomAlbumSeed = 42;
+  h.state.randomAlbumPosition = { uuid: 'previous', seed: 42 };
+  h.state.randomAlbumViewLoaded = true;
+  h.context.renderRandomAlbum = async () => {
+    assert.equal(h.state.randomAlbumLoading, false);
+    assert.equal(h.state.randomAlbumViewLoaded, false);
+    h.context.updateRandomAlbumSeed(43);
+  };
+  await h.context.loadMoreRandomAlbum();
+  assert.equal(h.state.randomAlbumSeed, 43);
+  assert.equal(h.state.randomAlbumPosition, null);
+  assert.equal(h.scheduled.length, 0);
 });

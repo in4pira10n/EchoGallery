@@ -1157,6 +1157,8 @@ func (s *DB) ListRandomPhotos(params storage.RandomPhotosParams) (*storage.Photo
 	}
 	seed := normalizeRandomSeed(params.Seed)
 	state := randomCursor{Key: seed, Wrapped: false}
+	startSet, startWrapped := false, false
+	var startKey, startID int64
 	if params.Cursor != "" {
 		c, err := decodeRandomCursor(params.Cursor)
 		if err != nil {
@@ -1193,6 +1195,20 @@ func (s *DB) ListRandomPhotos(params storage.RandomPhotosParams) (*storage.Photo
 		}
 		baseWhere += " AND id IN (" + strings.Join(scopes, " UNION ") + ")"
 	}
+	if params.Cursor == "" && params.StartUUID != "" {
+		args := append(append([]interface{}{}, baseArgs...), params.StartUUID)
+		err := s.db.QueryRow("SELECT random_sort_key, id FROM photos WHERE "+baseWhere+" AND uuid = ?", args...).Scan(&startKey, &startID)
+		if err == sql.ErrNoRows {
+			return &storage.PhotoPage{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		startSet = true
+		startID-- // Include the requested media as the first row.
+		startWrapped = startKey < seed
+	}
+
 	var total int
 	if !params.SkipTotal {
 		if err := s.db.QueryRow("SELECT COUNT(*) FROM photos WHERE "+baseWhere, baseArgs...).Scan(&total); err != nil {
@@ -1240,7 +1256,22 @@ func (s *DB) ListRandomPhotos(params storage.RandomPhotosParams) (*storage.Photo
 		return rows.Err()
 	}
 
-	if state.Wrapped {
+	if startSet {
+		if startWrapped {
+			if err := appendPhase(true, startKey, startID, seed-1, limit+1); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := appendPhase(false, startKey, startID, randomSortKeyMax, limit+1); err != nil {
+				return nil, err
+			}
+			if len(items) <= limit {
+				if err := appendPhase(true, 0, 0, seed-1, limit+1-len(items)); err != nil {
+					return nil, err
+				}
+			}
+		}
+	} else if state.Wrapped {
 		if err := appendPhase(true, state.Key, state.ID, seed-1, limit+1); err != nil {
 			return nil, err
 		}

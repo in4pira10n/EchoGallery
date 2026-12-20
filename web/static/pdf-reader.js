@@ -6,6 +6,8 @@
   let documentProxy = null;
   let documentURL = '';
   let pageNumber = 1;
+  let visiblePage = 0;
+  let pageJumpForm = null;
   let renderToken = 0;
   let spreadRenderID = 0;
   let resizeObserver = null;
@@ -17,8 +19,7 @@
   let pageHintTimer = 0;
   let baseSpreadWidth = 0;
   let baseSpreadHeight = 0;
-  let warmupTasks = new Set();
-  let warmedPages = new Set();
+  let warmupTimer = 0;
   let swipeTurnID = 0;
 
   function cancelActiveRenderTasks() {
@@ -28,63 +29,55 @@
     activeRenderTasks.clear();
   }
 
-  function cancelWarmupTasks() {
-    for (const task of warmupTasks) {
-      try { task.cancel(); } catch (_) {}
-    }
-    warmupTasks.clear();
-    warmedPages.clear();
+  function cancelPageWarmup() {
+    window.clearTimeout(warmupTimer);
+    warmupTimer = 0;
   }
 
-  // Render the neighboring PDF page(s) at thumbnail resolution so PDF.js has
-  // parsed their page objects and resources before the reader turns to them.
+  // Warm the next spread's page objects after the current spread is visible.
+  // Rendering even a thumbnail can decode an entire scanned page.
   function scheduleAdjacentPageWarmup() {
+    cancelPageWarmup();
     const doc = documentProxy;
-    if (!doc) return;
     const step = twoPageMode() ? 2 : 1;
-    const targets = [pageNumber - step, pageNumber + step];
-    if (step === 2) targets.push(pageNumber - step + 1, pageNumber + step + 1);
-    targets.filter(number => number >= 1 && number <= doc.numPages && !warmedPages.has(number))
-      .forEach(number => {
-        warmedPages.add(number);
-        void doc.getPage(number).then(page => {
-          if (doc !== documentProxy) return;
-          const original = page.getViewport({ scale: 1 });
-          const viewport = page.getViewport({ scale: Math.min(1, 180 / original.width, 180 / original.height) });
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.ceil(viewport.width));
-          canvas.height = Math.max(1, Math.ceil(viewport.height));
-          const context = canvas.getContext('2d', { alpha: false });
-          if (!context) return;
-          const task = page.render({ canvasContext: context, viewport, background: '#fff' });
-          warmupTasks.add(task);
-          return task.promise.catch(error => {
-            if (error?.name !== 'RenderingCancelledException') throw error;
-          }).finally(() => {
-            warmupTasks.delete(task);
-            canvas.width = 0;
-            canvas.height = 0;
-          });
-        }).catch(() => {});
-      });
+    const starts = [visiblePage + step, visiblePage - step];
+    warmupTimer = window.setTimeout(() => {
+      if (doc !== documentProxy || document.hidden) return;
+      for (const start of starts) {
+        for (let page = Math.max(1, start); page < start + step && page <= doc.numPages; page++) {
+          void doc.getPage(page).catch(() => {});
+        }
+      }
+    }, 250);
+  }
+
+  function replaceSpreadFrame(spread, frame) {
+    if (!spread) return;
+    for (const canvas of spread.querySelectorAll('canvas')) {
+      if (frame?.contains(canvas)) continue;
+      canvas.width = canvas.height = 0;
+    }
+    spread.replaceChildren(...(frame ? [frame] : []));
   }
 
   function clearSpread(host = currentHost) {
     if (transitionTimer) window.clearTimeout(transitionTimer);
     transitionTimer = 0;
     const spread = host?.querySelector('.pdf-reader-spread');
-    spread?.replaceChildren();
+    replaceSpreadFrame(spread);
   }
 
   function suspend() {
     cancelActiveRenderTasks();
+    cancelPageWarmup();
+    closePageJump();
     spreadRenderID += 1;
     if (transitionTimer) window.clearTimeout(transitionTimer);
     transitionTimer = 0;
     const spread = currentHost?.querySelector('.pdf-reader-spread');
     const latest = spread?.lastElementChild;
     if (latest) {
-      for (const frame of Array.from(spread.children)) if (frame !== latest) frame.remove();
+      if (spread.children.length > 1) replaceSpreadFrame(spread, latest);
       latest.classList.remove('pdf-reader-enter', 'is-visible', 'pdf-reader-leave', 'is-leaving');
     }
   }
@@ -111,11 +104,15 @@
     return displayMode === 'auto' ? window.matchMedia('(orientation: landscape)').matches : displayMode === 'two';
   }
 
-  function updatePageCount(reveal = false) {
-    const count = currentHost?.querySelector('.pdf-reader-page-count');
+  function updatePageCount(reveal = false, bookmarkName = '') {
+    const count = currentHost?.parentElement?.querySelector('.pdf-reader-page-count');
     if (!count || !documentProxy) return;
-    const end = twoPageMode() ? Math.min(documentProxy.numPages, pageNumber + 1) : pageNumber;
-    count.textContent = `${pageNumber === end ? pageNumber : `${pageNumber}–${end}`} / ${documentProxy.numPages}`;
+    const page = visiblePage || pageNumber;
+    const end = twoPageMode() ? Math.min(documentProxy.numPages, page + 1) : page;
+    const range = `${page === end ? page : `${page}–${end}`} / ${documentProxy.numPages}`;
+    if (reveal || !count.classList.contains('is-visible')) {
+      count.textContent = bookmarkName ? `${bookmarkName} · ${range}` : range;
+    }
     if (reveal) {
       count.classList.add('is-visible');
       window.clearTimeout(pageHintTimer);
@@ -127,7 +124,7 @@
     displayMode = mode === 'one' ? 'one' : 'two';
     if (currentHost) currentHost.scrollTop = 0;
     updatePageCount();
-    void renderSpread(0, false).catch(reportRenderError);
+    void renderSpread().catch(reportRenderError);
     return displayMode;
   }
 
@@ -159,7 +156,8 @@
     if (!host) return null;
     if (host.dataset.pdfReaderReady === '1') return host;
     host.dataset.pdfReaderReady = '1';
-    host.innerHTML = '<div class="pdf-reader-spread" aria-live="off"></div><span class="pdf-reader-page-count" aria-live="polite"></span>';
+    host.innerHTML = '<div class="pdf-reader-spread" aria-live="off"></div>';
+    host.insertAdjacentHTML('afterend', '<span class="pdf-reader-page-count" aria-live="polite"></span>');
     return host;
   }
 
@@ -167,6 +165,10 @@
     swipeTurnID += 1;
     cancelActiveRenderTasks();
     const token = ++renderToken;
+    cancelPageWarmup();
+    closePageJump();
+    visiblePage = 0;
+    currentHost?.parentElement?.querySelector('.pdf-reader-page-count')?.classList.remove('is-visible');
     clearSpread(currentHost);
     currentHost = ensureHost(host);
     if (!currentHost) throw new Error('PDF reader host is unavailable');
@@ -176,7 +178,6 @@
     displayMode = window.matchMedia('(min-width: 700px)').matches ? (options.defaultTwoPage === false ? 'one' : 'two') : 'one';
     if (resizeObserver) resizeObserver.disconnect();
     if (documentURL !== url) {
-      cancelWarmupTasks();
       releaseDocument();
       documentURL = url;
       pageNumber = 1;
@@ -185,6 +186,7 @@
       try {
         const pdfjs = await getPDFJS();
         if (token !== renderToken) return;
+        const largeFile = Number(options.fileSize) >= 8 * 1024 * 1024;
         loadingTask ??= pdfjs.getDocument({
           url,
           withCredentials: true,
@@ -192,8 +194,10 @@
           cMapPacked: true,
           standardFontDataUrl: `${PDFJS_ROOT}standard_fonts/`,
           wasmUrl: `${PDFJS_ROOT}wasm/`,
-          rangeChunkSize: 65536,
-          disableAutoFetch: true,
+          rangeChunkSize: largeFile ? 256 * 1024 : 64 * 1024,
+          disableStream: largeFile,
+          disableAutoFetch: largeFile,
+          canvasMaxAreaInBytes: 16 * 1024 * 1024,
         });
         const doc = await loadingTask.promise;
         if (token !== renderToken) return;
@@ -213,22 +217,18 @@
       if (!currentHost || currentHost.clientWidth === width && currentHost.clientHeight === height) return;
       width = currentHost.clientWidth;
       height = currentHost.clientHeight;
-      void renderSpread(0, false).catch(reportRenderError);
+      void renderSpread().catch(reportRenderError);
     });
     resizeObserver.observe(currentHost);
-    await renderSpread(0, false);
+    await renderSpread();
     return token === renderToken ? doc.numPages : undefined;
   }
 
-  function pageRangeLabel(start, total) {
-    const end = twoPageMode() ? Math.min(total, start + 1) : start;
-    return start === end ? String(start) : `${start}–${end}`;
-  }
-
-  async function renderSpread(direction, animate, requestedPage = pageNumber, detached = false) {
+  async function renderSpread(requestedPage = pageNumber, detached = false) {
     const token = renderToken;
     const requestID = ++spreadRenderID;
     cancelActiveRenderTasks();
+    cancelPageWarmup();
     const doc = documentProxy;
     const host = currentHost;
     if (!doc || !host) return;
@@ -254,7 +254,10 @@
     const scale = Math.max(0.1, singleLongPage
       ? availableWidth / combinedWidth
       : Math.min(availableWidth / combinedWidth, availableHeight / maxHeight));
-    const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
+    const largestPageArea = Math.max(...baseViewports.map(page => page.width * page.height)) * scale ** 2;
+    const longestPageEdge = Math.max(maxHeight, ...baseViewports.map(page => page.width)) * scale;
+    const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1),
+      Math.sqrt(4_000_000 / largestPageArea), 8192 / longestPageEdge);
     const next = document.createElement('div');
     next.className = 'pdf-reader-spread-frame';
     if (singleLongPage) next.classList.add('is-single-long-page');
@@ -262,12 +265,12 @@
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.className = 'pdf-reader-page';
-      canvas.width = Math.ceil(viewport.width * dpr);
-      canvas.height = Math.ceil(viewport.height * dpr);
+      canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+      canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
       canvas.style.width = `${viewport.width}px`;
       canvas.style.height = `${viewport.height}px`;
       const context = canvas.getContext('2d', { alpha: false });
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      context.setTransform(canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0);
       const task = page.render({ canvasContext: context, viewport, background: '#fff' });
       activeRenderTasks.add(task);
       try {
@@ -282,31 +285,97 @@
       next.appendChild(canvas);
     }
     if (detached) return next;
-    spread.replaceChildren(next);
+    replaceSpreadFrame(spread, next);
+    visiblePage = requestedPage;
     baseSpreadWidth = Math.max(host.clientWidth, next.scrollWidth);
     baseSpreadHeight = Math.max(host.clientHeight, next.scrollHeight);
     applyZoomLayout();
     updatePageCount();
     scheduleAdjacentPageWarmup();
+    return next;
   }
 
   function reportRenderError(error) {
     console.warn('PDF reader could not render the page', error);
   }
 
-  async function turn(direction, options = {}) {
-    if (!documentProxy || !currentHost) return false;
+  async function jumpToPage(page, bookmarkName = '') {
+    const doc = documentProxy;
+    const host = currentHost;
+    const next = Number(page);
+    if (!doc || !host || !Number.isInteger(next) || next < 1 || next > doc.numPages) return false;
+    if (next === pageNumber && visiblePage === next) {
+      host.scrollTop = host.scrollLeft = 0;
+      updatePageCount(true, bookmarkName);
+      return true;
+    }
+    const token = ++swipeTurnID;
+    pageNumber = next;
+    const frame = await renderSpread().catch(error => {
+      reportRenderError(error);
+      if (token === swipeTurnID) pageNumber = visiblePage || 1;
+    });
+    if (!frame || currentHost !== host || token !== swipeTurnID) return false;
+    host.scrollTop = host.scrollLeft = 0;
+    updatePageCount(true, bookmarkName);
+    return true;
+  }
+
+  function turn(direction) {
+    if (!documentProxy) return false;
     const increment = twoPageMode() ? 2 : 1;
     const next = Math.max(1, Math.min(documentProxy.numPages, pageNumber + (direction < 0 ? -increment : increment)));
-    if (next === pageNumber) return false;
-    pageNumber = next;
-    cancelActiveRenderTasks();
-    await renderSpread(direction, options.animate !== false).catch(reportRenderError);
-    if (currentHost) {
-      currentHost.scrollTop = 0;
-      currentHost.scrollLeft = 0;
+    return next !== pageNumber && jumpToPage(next);
+  }
+
+  function closePageJump() {
+    const form = pageJumpForm;
+    pageJumpForm = null;
+    form?.remove();
+  }
+
+  function openPageJump(label) {
+    const host = currentHost;
+    if (!documentProxy || !host?.parentElement) return false;
+    if (pageJumpForm) return true;
+    const form = document.createElement('form');
+    form.className = 'pdf-reader-page-jump';
+    form.setAttribute('aria-label', label);
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    input.min = '1';
+    input.max = String(documentProxy.numPages);
+    input.step = '1';
+    input.required = true;
+    input.placeholder = String(visiblePage || pageNumber);
+    input.setAttribute('aria-label', label);
+    const total = document.createElement('span');
+    total.textContent = `/ ${documentProxy.numPages}`;
+    form.append(input, total);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!input.checkValidity()) return;
+      const page = input.valueAsNumber;
+      closePageJump();
+      void jumpToPage(page);
+    });
+    form.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePageJump();
+    });
+    form.addEventListener('focusout', event => {
+      if (!form.contains(event.relatedTarget)) closePageJump();
+    });
+    for (const type of ['click', 'pointerdown']) {
+      form.addEventListener(type, event => event.stopPropagation());
     }
-    updatePageCount(true);
+    host.parentElement.appendChild(form);
+    pageJumpForm = form;
+    input.focus({ preventScroll: true });
     return true;
   }
 
@@ -317,7 +386,7 @@
     // as the visible page and normalize it before starting the next turn.
     if (spread?.children.length > 1) {
       const visible = spread.lastElementChild;
-      spread.replaceChildren(visible);
+      replaceSpreadFrame(spread, visible);
       visible.classList.remove('pdf-reader-transition-frame', 'pdf-reader-page-swipe-animating');
       visible.style.translate = '';
     }
@@ -327,14 +396,14 @@
     const requestID = ++swipeTurnID;
     const token = renderToken;
     const oldFrame = spread?.lastElementChild;
-    if (!spread || !oldFrame) return turn(direction, { animate: false });
+    if (!spread || !oldFrame) return turn(direction);
     // Render the destination while the current page stays visible, then slide
     // both completed spreads together. This avoids exposing the black reader
     // background while PDF.js paints the new page.
     setSwipeOffset(0, true);
-    const nextFrame = await renderSpread(direction, false, next, true);
+    const nextFrame = await renderSpread(next, true);
     if (!nextFrame || requestID !== swipeTurnID || token !== renderToken) return true;
-    pageNumber = next;
+    pageNumber = visiblePage = next;
     const travel = Math.max(1, Number(width) || currentHost.clientWidth || 1);
     const sign = direction > 0 ? -1 : 1;
     nextFrame.classList.add('pdf-reader-transition-frame');
@@ -351,7 +420,7 @@
     nextFrame.style.translate = '0px 0';
     await new Promise(resolve => window.setTimeout(resolve, ms));
     if (requestID !== swipeTurnID || token !== renderToken) return true;
-    spread.replaceChildren(nextFrame);
+    replaceSpreadFrame(spread, nextFrame);
     nextFrame.classList.remove('pdf-reader-transition-frame', 'pdf-reader-page-swipe-animating');
     nextFrame.style.translate = '';
     baseSpreadWidth = Math.max(currentHost.clientWidth, nextFrame.scrollWidth);
@@ -366,19 +435,21 @@
   function hide() {
     swipeTurnID += 1;
     cancelActiveRenderTasks();
-    cancelWarmupTasks();
+    cancelPageWarmup();
+    closePageJump();
     renderToken += 1;
     spreadRenderID += 1;
     if (resizeObserver) resizeObserver.disconnect();
     resizeObserver = null;
     clearSpread(currentHost);
     window.clearTimeout(pageHintTimer);
-    currentHost?.querySelector('.pdf-reader-page-count')?.classList.remove('is-visible');
+    currentHost?.parentElement?.querySelector('.pdf-reader-page-count')?.classList.remove('is-visible');
     currentHost?.classList.add('hidden');
     currentHost = null;
     releaseDocument();
     documentURL = '';
     pageNumber = 1;
+    visiblePage = 0;
     zoomScale = 1;
     baseSpreadWidth = 0;
     baseSpreadHeight = 0;
@@ -405,5 +476,5 @@
     frame.style.translate = `${Math.round(Number(offset) || 0)}px 0`;
   }
 
-  window.EchoGalleryPDFReader = { load, turn, swipeTurn, hide, suspend, setZoom, setSwipeOffset, toggleDisplayMode, getCurrentPage: () => pageNumber, isOpen: () => !!documentProxy, isAtTop: () => !currentHost || currentHost.scrollTop <= 1 };
+  window.EchoGalleryPDFReader = { load, turn, swipeTurn, hide, suspend, setZoom, setSwipeOffset, toggleDisplayMode, jumpToPage, openPageJump, showPageHint: label => updatePageCount(true, label), getCurrentPage: () => visiblePage, getPageCount: () => documentProxy?.numPages || 0, isOpen: () => !!documentProxy, isAtTop: () => !currentHost || currentHost.scrollTop <= 1 };
 })();

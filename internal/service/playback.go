@@ -18,6 +18,9 @@ func (s *PhotoService) GetVideoPlaybackPreference(photoID int64, userID int64) (
 	if photo == nil {
 		return nil, fmt.Errorf("照片/视频不存在")
 	}
+	if photo.MediaKind == storage.MediaKindBook {
+		return s.repo.GetVideoPlaybackPreference(photoID, userID)
+	}
 	if photo.MediaKind != storage.MediaKindVideo {
 		return nil, fmt.Errorf("当前媒体不是视频")
 	}
@@ -114,4 +117,25 @@ func normalizeVideoBookmarks(bookmarks []storage.VideoPlaybackBookmark) []storag
 		return normalized[i].Slot < normalized[j].Slot
 	})
 	return normalized
+}
+
+// SaveBookBookmark stores a PDF page in one slot. Page zero clears the slot.
+func (s *PhotoService) SaveBookBookmark(photoID, userID int64, bookmark storage.VideoPlaybackBookmark) error {
+	photo, err := s.GetPhoto(photoID, userID)
+	if err != nil {
+		return err
+	}
+	if photo == nil || photo.MediaKind != storage.MediaKindBook {
+		return fmt.Errorf("media is not a book")
+	}
+	if bookmark.Slot < 1 || bookmark.Slot > 10 || bookmark.Page < 0 ||
+		(photo.PageCount > 0 && bookmark.Page > photo.PageCount) {
+		return fmt.Errorf("invalid book bookmark")
+	}
+	bookmark.Time = 0
+	bookmark.Name = strings.TrimSpace(bookmark.Name)
+	if err := s.repo.SaveBookBookmark(photoID, bookmark); err != nil {
+		return err
+	}
+	return s.scheduleAlbumDatabaseSync()
 }

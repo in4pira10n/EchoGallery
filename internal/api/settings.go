@@ -129,6 +129,7 @@ type settingsResponse struct {
 	ExperimentalPrefetchNeighbors bool                         `json:"experimental_prefetch_neighbors"`
 	ExperimentalRestoreLastView   bool                         `json:"experimental_restore_last_view"`
 	ContinueLastVideoPosition     bool                         `json:"continue_last_video_position"`
+	ContinueLastBookPosition      bool                         `json:"continue_last_book_position"`
 	ShowBooksFilter               bool                         `json:"show_books_filter"`
 	BooksDefaultTwoPage           bool                         `json:"books_default_two_page"`
 	WarmEnabled                   bool                         `json:"warm_enabled"`
@@ -179,6 +180,7 @@ type settingsUpdateRequest struct {
 	ExperimentalPrefetchNeighbors bool                         `json:"experimental_prefetch_neighbors"`
 	ExperimentalRestoreLastView   bool                         `json:"experimental_restore_last_view"`
 	ContinueLastVideoPosition     bool                         `json:"continue_last_video_position"`
+	ContinueLastBookPosition      *bool                        `json:"continue_last_book_position"`
 	ShowBooksFilter               bool                         `json:"show_books_filter"`
 	BooksDefaultTwoPage           bool                         `json:"books_default_two_page"`
 	WarmEnabled                   bool                         `json:"warm_enabled"`
@@ -430,6 +432,7 @@ func buildSettingsResponseWithLibraryDetails(cfg *config.Config, profile *config
 		ExperimentalPrefetchNeighbors: profile.Preferences.ExperimentalPrefetchNeighbors,
 		ExperimentalRestoreLastView:   profile.Preferences.ExperimentalRestoreLastView,
 		ContinueLastVideoPosition:     profile.Preferences.ContinueLastVideoPosition,
+		ContinueLastBookPosition:      profile.Preferences.ContinueLastBookPosition,
 		ShowBooksFilter:               profile.Preferences.ShowBooksFilter,
 		BooksDefaultTwoPage:           profile.Preferences.BooksDefaultTwoPage,
 		WarmEnabled:                   profile.Preferences.WarmEnabled,
@@ -521,7 +524,16 @@ func handleCheckLocalUpdate(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		result, err := update.CheckLocalPackage(conf)
+		var result update.CheckResult
+		if c.Query("source") == "github" {
+			var exe string
+			exe, err = os.Executable()
+			if err == nil {
+				result, err = update.CheckGitHubUpdate(c.Request.Context(), conf, exe)
+			}
+		} else {
+			result, err = update.CheckLocalPackage(conf)
+		}
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
@@ -531,6 +543,7 @@ func handleCheckLocalUpdate(cfg *config.Config) gin.HandlerFunc {
 }
 
 func handleApplyLocalUpdate(cfg *config.Config, shutdown func() error) gin.HandlerFunc {
+	var applying sync.Mutex
 	return func(c *gin.Context) {
 		if shutdown == nil {
 			c.JSON(http.StatusNotImplemented, gin.H{"error": "当前实例不支持网页更新重启"})
@@ -559,26 +572,41 @@ func handleApplyLocalUpdate(cfg *config.Config, shutdown func() error) gin.Handl
 			c.JSON(http.StatusBadRequest, gin.H{"error": "check for updates before applying"})
 			return
 		}
+		if !applying.TryLock() {
+			c.JSON(http.StatusConflict, gin.H{"error": "update already in progress"})
+			return
+		}
 		wd, _ := os.Getwd()
-		result, err := update.StartLocalUpdate(conf, update.StartOptions{
+		options := update.StartOptions{
 			ExpectedCheckID: req.CheckID, SelectedTargets: req.Targets,
 			CurrentPID:        os.Getpid(),
 			CurrentExecutable: exe,
 			RestartArgs:       append([]string(nil), os.Args[1:]...),
 			WorkingDir:        wd,
 			Environment:       append([]string(nil), os.Environ()...),
-		})
+		}
+		var result update.ApplyResult
+		if c.Query("source") == "github" {
+			result, err = update.StartGitHubUpdate(c.Request.Context(), conf, options)
+		} else {
+			result, err = update.StartLocalUpdate(conf, options)
+		}
 		if err != nil {
+			applying.Unlock()
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusOK, result)
-		if result.Restarting {
-			go func() {
-				time.Sleep(220 * time.Millisecond)
-				_ = shutdown()
-			}()
+		if !result.Restarting {
+			applying.Unlock()
+			return
 		}
+		go func() {
+			time.Sleep(220 * time.Millisecond)
+			if shutdown() != nil {
+				applying.Unlock()
+			}
+		}()
 	}
 }
 
@@ -1200,6 +1228,47 @@ func handleGetSettingsLibraries(cfg *config.Config, hooks LibraryAvailabilityHoo
 	}
 }
 
+// Select a library without saving unrelated settings or probing the full list.
+func handleSelectActiveLibrary(cfg *config.Config, hooks LibraryAvailabilityHooks) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		username := currentUsername(c)
+		if username == "" || isRootConsoleSession(username) {
+			c.Status(http.StatusForbidden)
+			return
+		}
+		var req struct {
+			LibraryID string `json:"library_id" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		library, ok := cfg.ResolveUserLibrarySelection(username, req.LibraryID, "")
+		if !ok || library.ID != req.LibraryID {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		if hooks.ValidateLibrarySelection != nil {
+			if err := hooks.ValidateLibrarySelection(cfg, username, library.ID); err != nil {
+				_ = c.Error(err)
+				c.Status(http.StatusConflict)
+				return
+			}
+		}
+		profile, ok := requestProfile(c, cfg)
+		if !ok {
+			return
+		}
+		profile.ActiveLibraryID, profile.StoragePath = library.ID, library.Path
+		if err := config.SaveProfile(cfg, username, profile); err != nil {
+			_ = c.Error(err)
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}
+
 func handleUpdateSettings(cfg *config.Config, hooks LibraryAvailabilityHooks) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req settingsUpdateRequest
@@ -1228,6 +1297,10 @@ func handleUpdateSettings(cfg *config.Config, hooks LibraryAvailabilityHooks) gi
 		if req.Danmaku == nil {
 			req.Danmaku = prevProfile.Preferences.Danmaku
 		}
+		continueLastBookPosition := prevProfile.Preferences.ContinueLastBookPosition
+		if req.ContinueLastBookPosition != nil {
+			continueLastBookPosition = *req.ContinueLastBookPosition
+		}
 		nextProfile := &config.Profile{
 			ActiveLibraryID: req.ActiveLibraryID,
 			StoragePath:     req.StoragePath,
@@ -1252,6 +1325,7 @@ func handleUpdateSettings(cfg *config.Config, hooks LibraryAvailabilityHooks) gi
 				ExperimentalPrefetchNeighbors: req.ExperimentalPrefetchNeighbors,
 				ExperimentalRestoreLastView:   req.ExperimentalRestoreLastView,
 				ContinueLastVideoPosition:     req.ContinueLastVideoPosition,
+				ContinueLastBookPosition:      continueLastBookPosition,
 				ShowBooksFilter:               req.ShowBooksFilter,
 				BooksDefaultTwoPage:           req.BooksDefaultTwoPage,
 				WarmEnabled:                   req.WarmEnabled,

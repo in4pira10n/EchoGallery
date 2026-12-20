@@ -1630,16 +1630,17 @@ function renderLocalUpdateConfigPreview() {
     'update_package_dir = "/path/to/updates"',
   ].join('\n');
 }
-async function checkLocalUpdate() {
-  return api.get('/api/settings/local-update/check');
-}
 const localUpdateUI = { config: null, targets: [], warnings: [], check: null, loading: false, generation: 0, source: 'local', error: false };
+function updateOperationURL(operation) {
+  const source = localUpdateUI.source === 'github' ? '?source=github' : '';
+  return `/api/settings/local-update/${operation}${source}`;
+}
 function updateDraft() {
   return localUpdateUI.config || { distribute: [], include: [], exclude: [], update_package_dir: '', update_package_path: '' };
 }
 function updateTargetVersion(target) {
   const current = target.current_version || settingsText('update.unknownVersion');
-  const currentCode = target.current_version_code;
+  const currentCode = localUpdateUI.source === 'local' && target.current_version_code;
   const currentLabel = currentCode ? `${current} · ${currentCode}` : current;
   const packageVersion = localUpdateUI.check?.package_version;
   if (!packageVersion) return currentLabel;
@@ -1655,11 +1656,10 @@ function renderLocalUpdatePanel() {
   return `
     <div class="settings-control"><label id="settings-update-source-label"><span>${t('source')}</span></label>
       <div class="echo-segmented smart-album-segmented" role="group" aria-labelledby="settings-update-source-label">
-        <button type="button" class="echo-segmented__option" data-update-source="local" aria-pressed="${!github}">${t('localSource')}</button>
-        <button type="button" class="echo-segmented__option" data-update-source="github" aria-pressed="${github}">${t('github')}</button>
+        <button type="button" class="echo-segmented__option" data-update-source="local" aria-pressed="${!github}" ${disabled ? 'disabled' : ''}>${t('localSource')}</button>
+        <button type="button" class="echo-segmented__option" data-update-source="github" aria-pressed="${github}" ${disabled ? 'disabled' : ''}>${t('github')}</button>
       </div>
     </div>
-    ${github ? `<div class="settings-static settings-update-note"><strong>GitHub</strong><span>${t('githubUnavailable')}</span></div>` : `
     <div class="settings-control"><label for="settings-update-roots"><span>${t('distributions')}</span></label>
       <textarea class="input" id="settings-update-roots" rows="${Math.max(1, (cfg.distribute || []).length)}" spellcheck="false" ${disabled ? 'disabled' : ''}>${escapeHTML((cfg.distribute || []).join('\n'))}</textarea>
       <span class="settings-empty">${t('distributionsHelp')}</span>
@@ -1682,21 +1682,22 @@ function renderLocalUpdatePanel() {
       ${(cfg.exclude || []).length ? `<div class="settings-actions"><button type="button" class="btn" id="settings-update-restore" ${disabled ? 'disabled' : ''}>${t('restoreExcluded')} (${cfg.exclude.length})</button></div>` : ''}
       ${localUpdateUI.warnings.length ? `<details class="settings-empty"><summary>${t('scanWarnings')} (${localUpdateUI.warnings.length})</summary><div>${localUpdateUI.warnings.map(escapeHTML).join('<br>')}</div></details>` : ''}
     </div>
+    ${github ? '' : `
     <div class="settings-control"><label for="settings-update-package-dir"><span>${t('packageDirectory')}</span></label>
       <input class="input" id="settings-update-package-dir" spellcheck="false" value="${escapeHTML(cfg.update_package_dir || '')}" ${disabled ? 'disabled' : ''}>
       <span class="settings-empty">${t('packageDirectoryHelp')}</span>
     </div>
-    ${cfg.update_package_path ? `<div class="settings-control"><label for="settings-update-pinned-package"><span>${t('pinnedPackage')}</span></label><input class="input" id="settings-update-pinned-package" spellcheck="false" value="${escapeHTML(cfg.update_package_path)}" ${disabled ? 'disabled' : ''}><span class="settings-empty">${t('pinnedHelp')}</span></div>` : ''}
+    ${cfg.update_package_path ? `<div class="settings-control"><label for="settings-update-pinned-package"><span>${t('pinnedPackage')}</span></label><input class="input" id="settings-update-pinned-package" spellcheck="false" value="${escapeHTML(cfg.update_package_path)}" ${disabled ? 'disabled' : ''}><span class="settings-empty">${t('pinnedHelp')}</span></div>` : ''}`}
     <div class="settings-static"><strong>${t('versionName')}</strong><span id="settings-update-version-name">${escapeHTML(localUpdateUI.releaseName || settingsText('update.releaseNameUnavailable'))}</span>
-      ${localUpdateUI.check ? `<span>${t('selectedPackage')}: ${escapeHTML(localUpdateUI.check.package_path || '')} · ${escapeHTML(localUpdateUI.check.package_version || settingsText('update.unknownVersion'))}${localUpdateUI.check.package_version_code ? ` · ${escapeHTML(localUpdateUI.check.package_version_code)}` : ''}</span>` : ''}
+      ${localUpdateUI.check ? `<span>${t(github ? 'githubRelease' : 'selectedPackage')}: ${escapeHTML(localUpdateUI.check.package_path ? localUpdateUI.check.package_path + ' · ' : '')}${escapeHTML(localUpdateUI.check.package_version || settingsText('update.unknownVersion'))}${!github && localUpdateUI.check.package_version_code ? ` · ${escapeHTML(localUpdateUI.check.package_version_code)}` : ''}</span>` : ''}
     </div>
     <div class="settings-static"><strong>${t('versionCode')}</strong><span>${escapeHTML(localUpdateUI.versionCode || localUpdateUI.currentVersion || settingsText('update.unknownVersion'))}</span></div>
-    ${localUpdateUI.error ? `<div class="settings-empty" role="status">${t('operationFailed')}</div>` : ''}
+    ${localUpdateUI.error ? `<div class="settings-empty" role="status">${t(github ? 'githubOperationFailed' : 'operationFailed')}</div>` : ''}
     <div class="settings-actions settings-actions-equal settings-update-actions">
-      <button class="btn" id="settings-check-update-btn" type="button" ${disabled ? 'disabled' : ''}>${t('check')}</button>
-      <button class="btn btn-primary" id="settings-run-update-btn" type="button" ${disabled || !localUpdateUI.check?.has_update || localUpdateUI.check?.blocked ? 'disabled' : ''}>${t('updateAll')}</button>
+      <button class="btn" id="settings-check-update-btn" type="button" ${disabled ? 'disabled' : ''}>${t(localUpdateUI.loading && !localUpdateUI.check ? 'checking' : 'check')}</button>
+      <button class="btn btn-primary" id="settings-run-update-btn" type="button" ${disabled || !localUpdateUI.check?.has_update || localUpdateUI.check?.blocked ? 'disabled' : ''}>${t(localUpdateUI.loading && localUpdateUI.check ? 'running' : 'updateAll')}</button>
       <button class="btn" id="settings-update-add" type="button" ${disabled ? 'disabled' : ''}>${t('manuallyAdd')}</button>
-    </div>`}`;
+    </div>`;
 }
 function refreshLocalUpdatePanel() {
   const host = $('#settings-local-update-panel');
@@ -1734,7 +1735,7 @@ async function scanLocalUpdate({ save = false, check = false } = {}) {
     localUpdateUI.versionCode = scan.version_code;
     localUpdateUI.releaseName = scan.version_name;
     if (check) {
-      const result = await checkLocalUpdate();
+      const result = await api.get(updateOperationURL('check'));
       if (generation !== localUpdateUI.generation) return;
       localUpdateUI.targets = result.targets || [];
       localUpdateUI.check = result.check;
@@ -1743,8 +1744,8 @@ async function scanLocalUpdate({ save = false, check = false } = {}) {
     }
   } catch (err) {
     localUpdateUI.error = true;
-    showToast(settingsText('update.operationFailed'), 5000);
-    console.warn('Local update:', err);
+    showToast(settingsText(localUpdateUI.source === 'github' ? 'update.githubOperationFailed' : 'update.operationFailed'), 5000);
+    console.warn('Update:', err);
     if (!localUpdateUI.config) localUpdateUI.config = updateDraft();
   } finally {
     localUpdateUI.loading = false;
@@ -1754,19 +1755,20 @@ async function scanLocalUpdate({ save = false, check = false } = {}) {
 async function runCheckedLocalUpdate(targets = []) {
   if (!localUpdateUI.check?.has_update || localUpdateUI.loading) return;
   const checked = localUpdateUI.check;
-  if (!await appConfirm(settingsText('update.confirmUpdate'), { title: settingsText('update.updateAll') })) return;
+  const confirmation = localUpdateUI.source === 'github' ? 'update.githubConfirm' : 'update.confirmUpdate';
+  if (!await appConfirm(settingsText(confirmation), { title: settingsText('update.updateAll') })) return;
   if (checked !== localUpdateUI.check || localUpdateUI.loading) return;
   localUpdateUI.loading = true;
   refreshLocalUpdatePanel();
   try {
-    const result = await api.post('/api/settings/local-update/apply', { check_id: checked.check_id, targets });
+    const result = await api.post(updateOperationURL('apply'), { check_id: checked.check_id, targets });
     localUpdateUI.check = null;
     showToast(settingsText(result.restarting ? 'update.restarting' : 'update.upToDate'), 5000);
   } catch (err) {
     localUpdateUI.check = null;
     localUpdateUI.error = true;
-    showToast(settingsText('update.operationFailed'), 5000);
-    console.warn('Local update:', err);
+    showToast(settingsText(localUpdateUI.source === 'github' ? 'update.githubOperationFailed' : 'update.operationFailed'), 5000);
+    console.warn('Update:', err);
   } finally { localUpdateUI.loading = false; refreshLocalUpdatePanel(); }
 }
 function openUpdateTargetDialog() {
@@ -1793,7 +1795,9 @@ function bindLocalUpdatePanel() {
   if (!host) return;
   host.querySelectorAll('.settings-library-logo-preview').forEach(preview => applyLibraryPreviewFallback(preview));
   host.querySelectorAll('[data-update-source]').forEach(button => button.addEventListener('click', () => {
+    if (localUpdateUI.loading || localUpdateUI.source === button.dataset.updateSource) return;
     localUpdateUI.source = button.dataset.updateSource;
+    invalidateLocalUpdate();
     refreshLocalUpdatePanel();
   }));
   $('#settings-update-roots')?.addEventListener('input', event => {
@@ -1885,7 +1889,7 @@ function renderMediaKindFilterControl(className = '') {
     { key: 'all', icon: icons.mediaAll || icons.photo, label: copyText('app.interface.s_fd83a9bda1') },
     { key: 'image', icon: icons.mediaImage || icons.photo, label: copyText('app.interface.s_f07dd3e2f1') },
     { key: 'video', icon: icons.mediaVideo || icons.play, label: copyText('app.interface.s_d4badd6343') },
-    ...(state.showBooksFilter !== false ? [{ key: 'book', icon: icons.mediaBook || icons.mediaImage, label: copyText('app.interface.book') }] : []),
+    ...(state.showBooksFilter ? [{ key: 'book', icon: icons.mediaBook || icons.mediaImage, label: copyText('app.lightbox.book') }] : []),
   ];
   const classes = ['topbar-media-filter'];
   if (className) classes.push(className);
@@ -2032,11 +2036,13 @@ function resetMediaFilteredViewState() {
   state.timelineHasMore = true;
   state.timelineTotal = 0;
   state.timelineLoaded = false;
+  state.pendingRandomAlbumPhotoID = null;
   state.randomAlbumAbortController?.abort();
   state.randomAlbumAbortController = null;
   state.randomAlbumLoading = false;
   state.randomAlbumLoadError = false;
   state.randomAlbumPhotos = [];
+  state.randomAlbumStartsAtPosition = false;
   state.randomAlbumCursor = '';
   state.randomAlbumHasMore = true;
   state.randomAlbumLoaded = false;
@@ -2299,11 +2305,14 @@ function setVideoResumeTime(photo, seconds) {
 function updateVideoBookmarkButton(photo = state.lightboxPhotos[state.lightboxIndex]) {
   const btn = $('#lb-video-bookmark');
   const isVideo = isVideoMedia(photo);
-  $('#lightbox-header')?.classList.toggle('lightbox-video-active', isVideo);
+  const isBook = isBookMedia(photo);
+  const header = $('#lightbox-header');
+  header?.classList.toggle('lightbox-video-active', isVideo);
+  header?.classList.toggle('lightbox-book-active', isBook && canEditBookmarks() && !isRootDebugMedia(photo));
   if (!btn) return;
-  btn.classList.toggle('hidden', !isVideo || !canEditBookmarks() || isRootDebugMedia(photo));
-  if (!isVideo) return;
-  const count = getVideoBookmarkList(photo).length;
+  btn.classList.toggle('hidden', (!isVideo && !isBook) || !canEditBookmarks() || isRootDebugMedia(photo));
+  if (!isVideo && !isBook) return;
+  const count = isBook ? bookBookmarkStates.get(photo)?.slots.size || 0 : getVideoBookmarkList(photo).length;
   btn.classList.toggle('active', count > 0);
   btn.innerHTML = count > 0 ? (icons.bookmark || '') : (icons.bookmarkBlank || icons.bookmark || '');
   btn.title = count > 0 ? copyText('app.interface.d_0da11be0c2', { v0: (count) }) : copyText('app.interface.s_06e011fdd9');
@@ -3094,44 +3103,39 @@ function endVideoSurfaceSwipe(e) {
   e.stopPropagation();
   return true;
 }
-function saveCurrentVideoResumePosition({ quiet = false } = {}) {
-  if (!state.continueLastVideoPosition) return false;
+function saveCurrentMediaResumePosition({ quiet = false } = {}) {
+  if (!$('#lightbox')?.classList.contains('open')) return false;
   const photo = state.lightboxPhotos[state.lightboxIndex];
   if (!photo || !photo.id) return false;
   if (isBookMedia(photo)) {
-    const page = Number(window.EchoGalleryPDFReader?.getCurrentPage?.()) || 0;
-    if (page < 1) return false;
-    photo.reading_page = page;
+    if (!state.continueLastBookPosition || !window.EchoGalleryPDFReader?.isOpen?.()) return false;
+    const page = Number(window.EchoGalleryPDFReader.getCurrentPage()) || 0;
+    if (page < 1 || page === Number(photo.reading_page)) return false;
+    const previous = photo.reading_page;
     updateBookReadingPageInCollections(photo, page);
-    const payload = { reading_page: page };
-    void fetchWithPageSession(`/api/media/${photo.id}/playback`, {
-      method: 'PUT',
-      headers: buildPageSessionHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-      keepalive: true,
-    }).catch(() => {});
+    void api.put(`/api/media/${photo.id}/playback`, { reading_page: page }, { keepalive: true }).catch(() => {
+      if (photo.reading_page === page) updateBookReadingPageInCollections(photo, previous);
+      showToast(copyText('app.lightbox.pdfProgressSaveFailed'));
+    });
     return true;
   }
   const video = $('#lb-video');
-  if (!isVideoMedia(photo) || !video || !Number.isFinite(video.currentTime)) return false;
+  if (!state.continueLastVideoPosition || !isVideoMedia(photo) || !video || !Number.isFinite(video.currentTime)) return false;
   queueVideoPlaybackPreferenceSave(photo, { resume_time: Math.floor(video.currentTime) }, 60000);
   flushPendingVideoPlaybackPreference(photo, { keepalive: true });
   return true;
 }
 function updateBookReadingPageInCollections(photo, page) {
-  if (!photo || !photo.id) return;
   const targetID = Number(photo.id);
-  [state.photos, state.favoritePhotos, state.randomAlbumPhotos, state.albumPhotos, state.lightboxPhotos, state.searchResults].forEach(list => {
-    if (!Array.isArray(list)) return;
-    list.forEach(item => {
-      if (item && Number(item.id) === targetID) item.reading_page = page;
-    });
-  });
-  const thumb = document.querySelector(`.photo-thumb[data-id="${targetID}"]`);
-  const item = [photo, ...(state.photos || []), ...(state.favoritePhotos || []), ...(state.randomAlbumPhotos || []), ...(state.albumPhotos || [])]
-    .find(candidate => candidate && Number(candidate.id) === targetID);
-  const badge = thumb?.querySelector('.media-page-count-badge');
-  if (badge && item) badge.outerHTML = renderBookPageBadge(item);
+  photo.reading_page = page;
+  for (const list of [state.photos, state.favoritePhotos, state.randomAlbumPhotos, state.albumPhotos,
+    state.lightboxPhotos, state.searchResults, state.memoryPhotos]) {
+    for (const item of list || []) {
+      if (Number(item.id) === targetID) item.reading_page = page;
+    }
+  }
+  const badge = document.querySelector(`.photo-thumb[data-id="${targetID}"] .media-page-count-badge`);
+  if (badge) badge.outerHTML = renderBookPageBadge(photo);
 }
 function handleVideoResumeTimeUpdate(video) {
   return;
@@ -3174,6 +3178,67 @@ function handleVideoBookmarkShortcut(e) {
     showToast(copyText('app.interface.s_d92ab6cef4'));
   }
   return true;
+}
+
+const bookBookmarkStates = new WeakMap();
+
+function loadBookBookmarks(photo) {
+  const cached = bookBookmarkStates.get(photo);
+  if (cached) return cached.ready;
+  const entry = { slots: new Map(), saving: new Set() };
+  bookBookmarkStates.set(photo, entry);
+  entry.ready = api.get(`/api/media/${photo.id}/playback`).then(pref => {
+    for (const item of pref?.bookmarks || []) {
+      if (Number.isInteger(item.page) && item.page > 0) entry.slots.set(item.slot, item);
+    }
+    return entry;
+  }).catch(error => {
+    bookBookmarkStates.delete(photo);
+    throw error;
+  });
+  return entry.ready;
+}
+
+function setBookBookmarkSlot(photo, slot, page, name = '') {
+  const entry = bookBookmarkStates.get(photo);
+  if (!entry || entry.saving.has(slot)) return false;
+  const previous = entry.slots.get(slot);
+  const bookmark = { slot, page, name: name.trim() };
+  entry.saving.add(slot);
+  if (page > 0) entry.slots.set(slot, bookmark);
+  else entry.slots.delete(slot);
+  void api.put(`/api/media/${photo.id}/playback`, { book_bookmark: bookmark }, { keepalive: true }).catch(() => {
+    if (previous) entry.slots.set(slot, previous);
+    else entry.slots.delete(slot);
+    showToast(copyText('app.lightbox.pdfBookmarkSaveFailed'));
+    if (state.lightboxPhotos[state.lightboxIndex] === photo) {
+      updateVideoBookmarkButton(photo);
+      refreshVideoBookmarkMenu();
+    }
+  }).finally(() => entry.saving.delete(slot));
+  updateVideoBookmarkButton(photo);
+  refreshVideoBookmarkMenu();
+  return true;
+}
+
+async function activateBookBookmark(photo, slot, page, token) {
+  try {
+    const entry = await loadBookBookmarks(photo);
+    if (state.lightboxPlaybackToken !== token || state.lightboxPhotos[state.lightboxIndex] !== photo) return;
+    const bookmark = entry.slots.get(slot);
+    const label = bookmark?.name || copyText('app.interface.videoBookmarkMark', { slot });
+    if (bookmark) {
+      const jumped = await window.EchoGalleryPDFReader?.jumpToPage(bookmark.page, label);
+      if (!jumped && state.lightboxPlaybackToken === token && bookmark.page > window.EchoGalleryPDFReader?.getPageCount()) {
+        showToast(copyText('app.lightbox.pdfBookmarkPageUnavailable'));
+      }
+      if (state.lightboxPlaybackToken === token) refreshVideoBookmarkMenu();
+    } else if (page > 0 && canEditBookmarks() && setBookBookmarkSlot(photo, slot, page)) {
+      window.EchoGalleryPDFReader?.showPageHint(label);
+    }
+  } catch (_) {
+    showToast(copyText('app.lightbox.pdfBookmarkLoadFailed'));
+  }
 }
 
 const DEFAULT_GRID_SIZE = 180;
@@ -4680,7 +4745,7 @@ function finishLightboxTrackpad(gesture) {
           && library === activeLibraryIdentity(state.serverSettings)) {
         let navigated = false;
         if (isBookMedia(photo)) {
-          navigated = !!(await window.EchoGalleryPDFReader?.turn(direction, { animate: false }));
+          navigated = !!(await window.EchoGalleryPDFReader?.turn(direction));
           window.EchoGalleryPDFReader?.setSwipeOffset(0, false);
         } else {
           navigated = await lbNav(direction, { swipeRevision: swipe.revision, swipePreviewURL: $(direction > 0 ? '#lb-swipe-next' : '#lb-swipe-prev')?.getAttribute('src') });
@@ -6132,7 +6197,8 @@ function applyServerSettings(data = {}) {
   state.experimentalPrefetchNeighbors = data.experimental_prefetch_neighbors !== false;
   state.experimentalRestoreLastView = !!data.experimental_restore_last_view;
   state.continueLastVideoPosition = !!data.continue_last_video_position;
-  state.showBooksFilter = data.show_books_filter !== false;
+  state.continueLastBookPosition = !!(data.continue_last_book_position ?? data.continue_last_video_position);
+  state.showBooksFilter = data.show_books_filter === true;
   state.booksDefaultTwoPage = data.books_default_two_page !== false;
   if (!state.showBooksFilter && state.mediaKindFilter === 'book') {
     state.mediaKindFilter = 'all';
@@ -6213,7 +6279,8 @@ function buildSettingsPayload() {
     experimental_prefetch_neighbors: !!state.experimentalPrefetchNeighbors,
     experimental_restore_last_view: !!state.experimentalRestoreLastView,
     continue_last_video_position: !!state.continueLastVideoPosition,
-    show_books_filter: state.showBooksFilter !== false,
+    continue_last_book_position: !!state.continueLastBookPosition,
+    show_books_filter: !!state.showBooksFilter,
     books_default_two_page: state.booksDefaultTwoPage !== false,
     subtitles_enabled: !!state.subtitlesEnabled,
     subtitle_bottom_offset: state.subtitleBottomOffset,
@@ -6466,6 +6533,25 @@ function handleLightboxKeydown(e) {
   if (shouldIgnoreGlobalShortcut(e.target)) return false;
   const activePhoto = state.lightboxPhotos[state.lightboxIndex];
   if (isBookMedia(activePhoto) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    const reader = window.EchoGalleryPDFReader;
+    if (!e.isComposing && !state.searchOpen && !document.querySelector('.modal-overlay.open')) {
+      if ((e.code === 'KeyG' || e.key?.toLowerCase() === 'g') && reader?.isOpen()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) {
+          closeContextMenu();
+          reader.openPageJump(copyText('app.lightbox.pdfGoToPage'));
+        }
+        return true;
+      }
+      const slot = getVideoBookmarkSlotFromEvent(e);
+      if (slot && reader?.isOpen() && !isRootDebugMedia(activePhoto)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) void activateBookBookmark(activePhoto, slot, reader.getCurrentPage(), state.lightboxPlaybackToken);
+        return true;
+      }
+    }
     const binding = state.playerKeymap[keyEventToken(e)];
     if (binding?.command === 'cycle' && binding.args[0] === 'pause') {
       e.preventDefault();
@@ -6644,17 +6730,18 @@ const state = {
   gridSize: DEFAULT_GRID_SIZE,
   photos: [],
   randomAlbumPhotos: [],
+  randomAlbumStartsAtPosition: false,
   randomAlbumLoading: false,
   randomAlbumLoadError: false,
   randomAlbumCursor: '',
   randomAlbumHasMore: true,
-  randomAlbumSeed: Date.now(),
+  randomAlbumSeed: 0,
   randomAlbumLoaded: false,
   randomAlbumViewLoaded: false,
   randomAlbumTotal: 0,
   randomAlbumAbortController: null,
   pendingRandomAlbumPhotoID: null,
-  randomAlbumLastViewedPhotoID: null,
+  randomAlbumPosition: null,
   timelineOrder: normalizeTimelineOrder(localStorage.getItem(timelineOrderStorageKey)),
   timelineCursor: '',
   timelineHasMore: true,
@@ -6820,6 +6907,7 @@ const state = {
   experimentalPrefetchNeighbors: true,
   experimentalRestoreLastView: false,
   continueLastVideoPosition: false,
+  continueLastBookPosition: false,
   subtitlesEnabled: true,
   subtitleBottomOffset: 12,
   favoritePhotos: [],
@@ -6892,7 +6980,7 @@ const state = {
   searchTimer: null,
   searchAbortController: null,
   mediaKindFilter: normalizeMediaKindFilter(localStorage.getItem(mediaKindFilterStorageKey)),
-  showBooksFilter: true,
+  showBooksFilter: false,
   booksDefaultTwoPage: true,
   pwaSettings: loadPWASettings(),
   legacyVideoBookmarks: loadLegacyVideoBookmarks(),
@@ -8636,7 +8724,7 @@ function bindNav() {
     });
   });
   const navLogoBtn = $('#nav-logo-btn');
-  if (navLogoBtn) navLogoBtn.addEventListener('click', () => openLibrarySettings());
+  if (navLogoBtn) bindLibraryAvatar(navLogoBtn);
 
   // 汉堡按钮 / 抽屉 (b-6)
   const hamburger = $('#hamburger-btn');
@@ -8704,6 +8792,69 @@ async function ensureSettingsViewMounted(force = false) {
   state.settingsMounted = true;
   state.settingsRenderMode = mode;
   return true;
+}
+
+function bindLibraryAvatar(button) {
+  let press = null;
+  let held = false;
+  const cancelPress = () => {
+    clearTimeout(press?.timer);
+    press = null;
+  };
+  button.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    cancelPress();
+    held = false;
+    press = { x: event.clientX, y: event.clientY, timer: setTimeout(() => {
+      held = true;
+      cancelPress();
+      void switchToNextLibrary();
+    }, 550) };
+  });
+  button.addEventListener('pointermove', event => {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress();
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(type => button.addEventListener(type, cancelPress));
+  button.addEventListener('contextmenu', event => {
+    if (press || held) event.preventDefault();
+  });
+  button.addEventListener('click', event => {
+    if (held && (event.detail !== 0 || event.pointerType)) {
+      held = false;
+      return;
+    }
+    openLibrarySettings();
+  });
+}
+
+let nextLibrarySwitchPending = false;
+async function switchToNextLibrary() {
+  if (nextLibrarySwitchPending || !state.settingsReady) return;
+  const settings = state.savedServerSettings || state.serverSettings;
+  const libraries = normalizeLibraryList(settings.libraries, settings.storage_path);
+  const current = libraries.findIndex(library => library.id === settings.active_library_id || library.path === settings.storage_path);
+  const ordered = [...libraries.slice(current + 1), ...libraries.slice(0, Math.max(0, current))];
+  const next = ordered.find(library => library.id && library.available);
+  if (!next) {
+    showToast(settingsText('libraries.noNextLibrary'));
+    return;
+  }
+  nextLibrarySwitchPending = true;
+  try {
+    if (!(await appConfirm(settingsText('libraries.switchConfirm', { name: next.name }), {
+      title: settingsText('libraries.switchTitle'),
+      confirmText: settingsText('libraries.editor.switch'),
+      cancelText: settingsText('libraries.editor.cancel'),
+    }))) return;
+    await api.put('/api/settings/active-library', { library_id: next.id });
+    if (typeof stopEchoFrame === 'function') stopEchoFrame();
+    setHashView('timeline');
+    location.reload();
+  } catch (_) {
+    showToast(settingsText('libraries.avatarSwitchFailed'));
+  } finally {
+    nextLibrarySwitchPending = false;
+  }
 }
 
 function openLibrarySettings() {
@@ -8988,14 +9139,9 @@ async function fetchAllRandomAlbumPhotos() {
   });
   for (;;) {
     if (cancelled) throw new DOMException('Aborted', 'AbortError');
-    const params = new URLSearchParams({ limit: '240' });
-    params.set('seed', String(state.randomAlbumSeed));
-    appendMediaKindParam(params);
-    if (cursor) params.set('cursor', cursor);
     controller = new AbortController();
-    const response = await fetchWithPageSession(`/api/media/random?${params.toString()}`, { signal: controller.signal });
-    if (!response.ok) throw await buildAPIError(response);
-    const page = await response.json();
+    const page = await fetchRandomAlbumPage(cursor, 240, controller.signal);
+    updateRandomAlbumSeed(page.seed);
     const nextPhotos = page.photos || [];
     allPhotos.push(...nextPhotos);
     pageCount += 1;
@@ -9012,8 +9158,120 @@ async function fetchAllRandomAlbumPhotos() {
   return allPhotos;
 }
 
+function randomPositionURL() {
+  const params = new URLSearchParams({ library_id: state.serverSettings.active_library_id || '' });
+  return `/api/media/random/position?${params}`;
+}
+
+let randomPositionWrite = Promise.resolve();
+function saveRandomAlbumPosition(photo) {
+  if (state.lightboxReturnView !== 'random-album' || !photo?.uuid || !state.randomAlbumSeed) return;
+  const position = { uuid: photo.uuid, seed: state.randomAlbumSeed, kind: currentMediaKindParam() };
+  if (state.randomAlbumPosition?.uuid === position.uuid && state.randomAlbumPosition.seed === position.seed
+      && state.randomAlbumPosition.kind === position.kind && !state.randomAlbumPosition.unsynced) return;
+  state.randomAlbumPosition = position;
+  const button = $('#random-return-position-btn');
+  if (button) button.disabled = false;
+  const library_id = state.serverSettings.active_library_id || '';
+  randomPositionWrite = randomPositionWrite.then(() => api.put('/api/media/random/position', { ...position, library_id }, { keepalive: true }))
+    .catch(error => {
+      if (state.randomAlbumPosition !== position) return;
+      if (error.reason === 'random_album_restarted') {
+        state.randomAlbumViewLoaded = false;
+        state.randomAlbumPosition = null;
+        const resumeButton = $('#random-return-position-btn');
+        if (resumeButton) resumeButton.disabled = true;
+        return;
+      }
+      position.unsynced = true;
+      showToast(copyText('app.randomAlbum.positionSyncFailed'));
+    });
+}
+
+async function fetchRandomAlbumPosition() {
+  await randomPositionWrite;
+  const local = state.randomAlbumPosition;
+  const remote = await getWithLoadTimeout(randomPositionURL(), {}, 5000);
+  const restarted = updateRandomAlbumSeed(remote.seed);
+  if (restarted || (state.randomAlbumPosition === local && !local?.unsynced)) {
+    state.randomAlbumPosition = remote.uuid ? remote : null;
+  }
+  return state.randomAlbumPosition;
+}
+
+function updateRandomAlbumSeed(seed) {
+  if (!seed || seed === state.randomAlbumSeed) return false;
+  state.randomAlbumSeed = seed;
+  state.randomAlbumViewLoaded = false;
+  state.pendingRandomAlbumPhotoID = null;
+  state.randomAlbumPosition = null;
+  const resumeButton = $('#random-return-position-btn');
+  if (resumeButton) resumeButton.disabled = true;
+  return true;
+}
+
+async function returnToRandomAlbumPosition(button) {
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    const seed = state.randomAlbumSeed;
+    const position = await fetchRandomAlbumPosition();
+    if (state.view !== 'random-album' || !button.isConnected) return;
+    if (seed !== state.randomAlbumSeed) {
+      await renderRandomAlbum();
+      return;
+    }
+    if (!position?.uuid) {
+      showToast(copyText('app.randomAlbum.positionLoadFailed'));
+      return;
+    }
+    const kind = position.kind || 'all';
+    const sameOrder = position.seed === state.randomAlbumSeed && kind === state.mediaKindFilter;
+    const existing = sameOrder && state.randomAlbumPhotos.find(photo => photo.uuid === position.uuid);
+    if (existing) {
+      state.pendingRandomAlbumPhotoID = existing.id;
+    } else {
+      const params = new URLSearchParams({ random_album: '1', seed: String(position.seed), start_uuid: position.uuid, limit: String(randomAlbumPageLimit()) });
+      if (position.kind) params.set('kind', position.kind);
+      const page = await getWithLoadTimeout(`/api/media/random?${params}`);
+      if (state.view !== 'random-album' || !button.isConnected) return;
+      const target = page.photos?.find(photo => photo.uuid === position.uuid);
+      if (!target) {
+        showToast(copyText('app.randomAlbum.positionMissing'));
+        return;
+      }
+      state.randomAlbumAbortController?.abort();
+      state.randomAlbumAbortController = null;
+      state.randomAlbumLoading = false;
+      state.randomAlbumLoadError = false;
+      state.randomAlbumPhotos = page.photos;
+      state.randomAlbumStartsAtPosition = true;
+      state.randomAlbumCursor = page.next_cursor || '';
+      state.randomAlbumHasMore = !!page.has_more;
+      state.randomAlbumLoaded = !page.has_more;
+      state.randomAlbumViewLoaded = true;
+      state.randomAlbumTotal = Number(page.total) || 0;
+      state.pendingRandomAlbumPhotoID = target.id;
+      state.mediaKindFilter = kind;
+      localStorage.setItem(mediaKindFilterStorageKey, kind);
+      await renderRandomAlbum();
+      return;
+    }
+    await focusPendingRandomAlbumPhoto({ quiet: true });
+  } catch (error) {
+    if (error.reason === 'random_album_restarted' && state.view === 'random-album' && button.isConnected) {
+      await renderRandomAlbum();
+    } else {
+      showToast(copyText('app.randomAlbum.positionLoadFailed'));
+    }
+  } finally {
+    button.disabled = !state.randomAlbumPosition?.uuid;
+    button.removeAttribute('aria-busy');
+  }
+}
+
 async function fetchRandomAlbumPage(cursor, limit, signal) {
-  const params = new URLSearchParams({ limit: String(limit), seed: String(state.randomAlbumSeed) });
+  const params = new URLSearchParams({ random_album: '1', limit: String(limit), seed: String(state.randomAlbumSeed) });
   appendMediaKindParam(params);
   if (cursor) params.set('cursor', cursor);
   return getWithLoadTimeout(`/api/media/random?${params.toString()}`, { signal });
@@ -9150,8 +9408,9 @@ async function loadAllRandomAlbumPhotos() {
     cancelBtn.textContent = copyText('app.interface.s_43448f3e11');
   }
   try {
-    let photos = state.randomAlbumLoaded ? [...state.randomAlbumPhotos] : [];
-    if (!state.randomAlbumLoaded) {
+    const wallContainsFullAlbum = state.randomAlbumLoaded && !state.randomAlbumStartsAtPosition;
+    let photos = wallContainsFullAlbum ? [...state.randomAlbumPhotos] : [];
+    if (!wallContainsFullAlbum) {
       const allPhotos = [];
       let cursor = '';
       let total = 0;
@@ -9161,6 +9420,7 @@ async function loadAllRandomAlbumPhotos() {
       while (!state.randomAlbumBulkCancelRequested) {
         state.randomAlbumBulkAbortController = new AbortController();
         const page = await fetchRandomAlbumPage(cursor, 300, state.randomAlbumBulkAbortController.signal);
+        updateRandomAlbumSeed(page.seed);
         const nextPhotos = page.photos || [];
         if (!cursor && Number.isFinite(Number(page.total))) total = Number(page.total);
         allPhotos.push(...nextPhotos);
@@ -9176,6 +9436,7 @@ async function loadAllRandomAlbumPhotos() {
       updateRandomAlbumLoadAllProgress(allPhotos.length, total || allPhotos.length, copyText('app.interface.s_caac71f4a5'));
       photos = allPhotos;
       state.randomAlbumPhotos = photos;
+      state.randomAlbumStartsAtPosition = false;
       state.randomAlbumCursor = '';
       state.randomAlbumHasMore = false;
       state.randomAlbumLoaded = true;
@@ -9236,6 +9497,7 @@ async function loadMoreRandomAlbum() {
   const controller = new AbortController();
   const items = state.randomAlbumPhotos;
   const cursor = state.randomAlbumCursor;
+  let restarted = false;
   state.randomAlbumLoading = true;
   state.randomAlbumAbortController = controller;
   updateRandomAlbumLoadMoreUI();
@@ -9248,6 +9510,7 @@ async function loadMoreRandomAlbum() {
     if (page.has_more && (!page.next_cursor || page.next_cursor === cursor)) {
       throw new Error(copyText('app.interface.runtime.libraryLoadFailed'));
     }
+    if (page.seed) updateRandomAlbumSeed(page.seed);
     const photos = page.photos || [];
     if (!cursor && Number.isFinite(Number(page.total))) state.randomAlbumTotal = Number(page.total);
     state.randomAlbumPhotos.push(...photos);
@@ -9262,15 +9525,23 @@ async function loadMoreRandomAlbum() {
     }
   } catch (e) {
     if (state.randomAlbumAbortController === controller && e?.name !== 'AbortError') {
-      console.error(e);
-      state.randomAlbumLoadError = true;
+      restarted = e.reason === 'random_album_restarted' && state.view === 'random-album';
+      if (!restarted) {
+        console.error(e);
+        state.randomAlbumLoadError = true;
+      }
     }
   } finally {
     if (state.randomAlbumAbortController === controller) {
       state.randomAlbumLoading = false;
       state.randomAlbumAbortController = null;
-      updateRandomAlbumLoadMoreUI();
-      maybeLoadMoreImmediately('load-more', loadMoreRandomAlbum, canLoadMoreRandomAlbum);
+      if (restarted) {
+        state.randomAlbumViewLoaded = false;
+        await renderRandomAlbum();
+      } else {
+        updateRandomAlbumLoadMoreUI();
+        maybeLoadMoreImmediately('load-more', loadMoreRandomAlbum, canLoadMoreRandomAlbum);
+      }
     }
   }
 }
@@ -9283,9 +9554,9 @@ async function renderRandomAlbum() {
     renderTopbarGlassButton({
       id: 'random-return-position-btn',
       icon: icons.topbarReturnRandomPosition || icons.topbarBackAlbums || icons.back,
-      label: copyText('app.interface.s_9ad685a60c'),
+      label: copyText('app.randomAlbum.returnToPosition'),
       variant: 'accent',
-      disabled: !state.randomAlbumLastViewedPhotoID,
+      disabled: true,
     }),
   ]);
   $('#topbar-meta').innerHTML = renderSelectionBarMarkup({
@@ -9302,16 +9573,11 @@ async function renderRandomAlbum() {
     actionBindings: writable ? [{ id: 'add-to-album-sel-btn', action: () => openAlbumPickerModal(null) }] : [],
   });
   $('#random-load-all-btn')?.addEventListener('click', openRandomAlbumLoadAllModal);
-  $('#random-return-position-btn')?.addEventListener('click', async () => {
-    const targetID = Number(state.randomAlbumLastViewedPhotoID || 0);
-    if (!targetID) return;
-    state.pendingRandomAlbumPhotoID = targetID;
-    if (await focusPendingRandomAlbumPhoto({ quiet: true })) {
-      showToast(copyText('app.interface.s_7a34c54c32'));
-      return;
-    }
-    showToast(copyText('app.interface.s_5c36b49bed'));
-  });
+  const resumeButton = $('#random-return-position-btn');
+  resumeButton?.addEventListener('click', () => void returnToRandomAlbumPosition(resumeButton));
+  const position = await fetchRandomAlbumPosition().catch(() => state.randomAlbumPosition);
+  if (state.view !== 'random-album' || !resumeButton?.isConnected) return;
+  resumeButton.disabled = !position?.uuid;
 
   if (state.randomAlbumViewLoaded) {
     $('#content').innerHTML = `<div id="random-album-wrap"></div>`;
@@ -9327,6 +9593,7 @@ async function renderRandomAlbum() {
   state.randomAlbumLoading = false;
   state.randomAlbumLoadError = false;
   state.randomAlbumPhotos = [];
+  state.randomAlbumStartsAtPosition = false;
   state.randomAlbumCursor = '';
   state.randomAlbumHasMore = true;
   state.randomAlbumLoaded = false;
@@ -12238,7 +12505,7 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
         <label for="settings-video-section-min"><span>${escapeHTML(settingsText('playback.videoSectionMin'))}</span><span id="settings-video-section-min-value">${escapeHTML(settingsText('playback.minutes', { count: state.videoSectionMinMinutes }))}</span></label>
         <input class="input" id="settings-video-section-min" type="range" min="1" max="240" step="1" value="${state.videoSectionMinMinutes}">
       </div>
-      ${renderSettingsToggle('settings-continue-last-video-position', settingsText('playback.continueLastPosition'), state.continueLastVideoPosition)}
+      ${renderSettingsToggle('settings-continue-last-video-position', settingsText('playback.continueLastVideoPosition'), state.continueLastVideoPosition)}
       ${renderSettingsToggle('settings-prefetch-neighbors', settingsText('playback.prefetchNeighbors'), state.experimentalPrefetchNeighbors)}
       <div class="settings-actions settings-actions-equal">
         ${canRunServerTasksUI ? `<button class="btn" id="settings-refresh-video-thumbs-btn">${escapeHTML(settingsText('playback.refreshVideoThumbs'))}</button>` : ''}
@@ -12251,7 +12518,8 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
   <section class="card settings-panel settings-panel-books">
     ${renderSettingsPanelHeader(settingsText('sections.books.title'), settingsText('sections.books.copy'), settingsPanelHeadIconMap.books)}
     <div class="settings-group">
-      ${renderSettingsToggle('settings-show-books-filter', settingsText('playback.showBooksFilter'), state.showBooksFilter !== false, settingsText('playback.showBooksFilterCopy'))}
+      ${renderSettingsToggle('settings-continue-last-book-position', settingsText('playback.continueLastBookPosition'), state.continueLastBookPosition)}
+      ${renderSettingsToggle('settings-show-books-filter', settingsText('playback.showBooksFilter'), state.showBooksFilter, settingsText('playback.showBooksFilterCopy'))}
       <div class="settings-control">
         <label for="settings-books-default-layout"><span>${escapeHTML(settingsText('playback.booksDefaultLayout'))}</span><span>${escapeHTML(state.booksDefaultTwoPage ? settingsText('playback.booksTwoPage') : settingsText('playback.booksOnePage'))}</span></label>
         <select class="input" id="settings-books-default-layout">
@@ -12636,6 +12904,7 @@ function renderSettingsContent({ host = settingsViewHost() } = {}) {
     setSettingsDirty();
   });
   $('#settings-continue-last-video-position').addEventListener('change', e => { state.continueLastVideoPosition = !!e.target.checked; setSettingsDirty(); });
+  $('#settings-continue-last-book-position')?.addEventListener('change', e => { state.continueLastBookPosition = !!e.target.checked; setSettingsDirty(); });
   $('#settings-show-books-filter')?.addEventListener('change', e => {
     state.showBooksFilter = !!e.target.checked;
     if (!state.showBooksFilter && state.mediaKindFilter === 'book') state.mediaKindFilter = 'all';
@@ -15254,27 +15523,35 @@ async function showCurrentLightboxContextMenu() {
   });
 }
 function renderVideoBookmarkMenuContent(photo, video) {
-  const currentTime = Math.max(0, Number(video.currentTime) || 0);
+  const isBook = isBookMedia(photo);
+  const currentPosition = isBook
+    ? copyText('app.lightbox.pdfCurrentPage', { page: window.EchoGalleryPDFReader.getCurrentPage() })
+    : copyText('app.interface.d_bookmark_current_time', { time: formatDuration((Number(video.currentTime) || 0) * 1000) });
+  const getBookmark = isBook
+    ? slot => bookBookmarkStates.get(photo)?.slots.get(slot)
+    : slot => getVideoBookmarkSlot(photo, slot);
   return `
     <div class="lightbox-bookmark-menu-head">
       <div>
-        <div class="lightbox-bookmark-menu-title">${escapeHTML(copyText('app.interface.runtime.videoBookmarks'))}</div>
-        <div class="lightbox-bookmark-menu-subtitle">${escapeHTML(copyText('app.interface.runtime.videoBookmarkHelp'))}</div>
+        <div class="lightbox-bookmark-menu-title">${escapeHTML(copyText(isBook ? 'app.lightbox.pdfBookmarks' : 'app.interface.runtime.videoBookmarks'))}</div>
+        <div class="lightbox-bookmark-menu-subtitle">${escapeHTML(copyText(isBook ? 'app.lightbox.pdfBookmarkHelp' : 'app.interface.runtime.videoBookmarkHelp'))}</div>
       </div>
-      <span class="lightbox-bookmark-menu-current">${copyText('app.interface.d_bookmark_current_time', { time: formatDuration(currentTime * 1000) })}</span>
+      <span class="lightbox-bookmark-menu-current">${escapeHTML(currentPosition)}</span>
     </div>
     <div class="lightbox-bookmark-menu-list">
       ${Array.from({ length: 10 }, (_, i) => {
         const slot = i + 1;
-        const bookmark = getVideoBookmarkSlot(photo, slot);
+        const bookmark = getBookmark(slot);
         const label = copyText('app.interface.videoBookmarkMark', { slot });
-        const timeText = bookmark ? formatDuration(bookmark.time * 1000) : '';
+        const position = bookmark ? (isBook
+          ? copyText('app.lightbox.pdfBookmarkPage', { page: bookmark.page })
+          : formatDuration(bookmark.time * 1000)) : '';
         return `
           <div class="lightbox-bookmark-row${bookmark ? '' : ' is-empty'}" data-slot="${slot}">
             ${bookmark ? `
               <button type="button" class="lightbox-bookmark-jump lightbox-bookmark-jump-standalone" data-video-bookmark-slot="${slot}" aria-label="${escapeHTML(label)}"><span class="lightbox-bookmark-slot">${slot === 10 ? '0' : slot}</span></button>
-              <input class="lightbox-bookmark-name" data-video-bookmark-name="${slot}" value="${escapeHTML(bookmark.name || '')}" placeholder="${escapeHTML(label)}" aria-label="${escapeHTML(copyText('app.interface.videoBookmarkName', { slot }))}">
-              <button type="button" class="lightbox-bookmark-time" data-video-bookmark-slot="${slot}" aria-label="${escapeHTML(label)}">${escapeHTML(timeText)}</button>
+              <input class="lightbox-bookmark-name" data-video-bookmark-name="${slot}" ${isBook ? 'maxlength="256"' : ''} value="${escapeHTML(bookmark.name || '')}" placeholder="${escapeHTML(label)}" aria-label="${escapeHTML(copyText('app.interface.videoBookmarkName', { slot }))}">
+              <button type="button" class="lightbox-bookmark-time" data-video-bookmark-slot="${slot}" aria-label="${escapeHTML(label)}">${escapeHTML(position)}</button>
               <button type="button" class="btn-icon lightbox-bookmark-delete" data-video-bookmark-delete="${slot}"${copyText('app.interface.s_37f82782ff')} ${slot}"${copyText('app.interface.s_ffdd1b078a')} ${slot}">${icons.contextDelete}</button>
             ` : `<button type="button" class="lightbox-bookmark-jump lightbox-bookmark-empty" data-video-bookmark-slot="${slot}"><span class="lightbox-bookmark-slot">${slot === 10 ? '0' : slot}</span><span class="lightbox-bookmark-text">${escapeHTML(label)}</span></button>`}
           </div>`;
@@ -15289,11 +15566,21 @@ function refreshVideoBookmarkMenu() {
   if (menu.contains(document.activeElement) && document.activeElement.matches('[data-video-bookmark-name]')) return;
   menu.innerHTML = renderVideoBookmarkMenuContent(photo, video);
 }
-function showVideoBookmarkMenu() {
+async function showVideoBookmarkMenu() {
   if (!canEditBookmarks()) return;
   const photo = state.lightboxPhotos[state.lightboxIndex];
   const video = $('#lb-video');
-  if (!isVideoMedia(photo) || !video || video.classList.contains('hidden')) return;
+  if (isBookMedia(photo)) {
+    if (!window.EchoGalleryPDFReader?.getCurrentPage()) return;
+    const token = state.lightboxPlaybackToken;
+    try {
+      await loadBookBookmarks(photo);
+    } catch (_) {
+      showToast(copyText('app.lightbox.pdfBookmarkLoadFailed'));
+      return;
+    }
+    if (state.lightboxPlaybackToken !== token || state.lightboxPhotos[state.lightboxIndex] !== photo) return;
+  } else if (!isVideoMedia(photo) || !video || video.classList.contains('hidden')) return;
   closeContextMenu();
   const menu = el('div', 'context-menu lightbox-bookmark-menu');
   const button = $('#lb-video-bookmark');
@@ -16799,10 +17086,11 @@ async function focusPendingRandomAlbumPhoto({ quiet = false, skipScroll = false 
   if (!state.pendingRandomAlbumPhotoID || state.view !== 'random-album') return false;
   const photoId = state.pendingRandomAlbumPhotoID;
   let thumb = findPhotoThumb(photoId);
-  while (!thumb && state.randomAlbumHasMore && !state.randomAlbumLoading && !state.randomAlbumBulkLoading && !state.randomAlbumAutoLoadPaused) {
+  while (!thumb && canLoadMoreRandomAlbum() && state.pendingRandomAlbumPhotoID === photoId) {
     await loadMoreRandomAlbum();
     thumb = findPhotoThumb(photoId);
   }
+  if (state.view !== 'random-album' || state.pendingRandomAlbumPhotoID !== photoId) return false;
   if (!thumb) {
     if (!quiet && !state.randomAlbumHasMore) {
       state.pendingRandomAlbumPhotoID = null;
@@ -16811,7 +17099,6 @@ async function focusPendingRandomAlbumPhoto({ quiet = false, skipScroll = false 
     return false;
   }
   state.pendingRandomAlbumPhotoID = null;
-  state.randomAlbumLastViewedPhotoID = photoId;
   if (!skipScroll) thumb.scrollIntoView({ behavior: 'auto', block: 'center' });
   setFocusedPhoto(photoId, { scroll: false });
   thumb.classList.add('photo-thumb-focus');
@@ -17517,7 +17804,7 @@ function handleLightboxVideoAppHidden() {
   const video = $('#lb-video');
   if (!lightbox || !lightbox.classList.contains('open') || !video || video.classList.contains('hidden')) return;
   clearPendingVideoSeekCommit();
-  saveCurrentVideoResumePosition({ quiet: true });
+  saveCurrentMediaResumePosition({ quiet: true });
   flushPendingVideoPlaybackPreference(undefined, { keepalive: true });
   state.lightboxVisibilityResumeTime = Math.max(0, Number(video.currentTime) || 0);
   state.lightboxVisibilityResumePending = !video.paused;
@@ -17576,10 +17863,25 @@ function bindGlobal() {
       sourceButton: $('#lb-video-activity-favorite'),
     });
   });
-  bindHoldAction($('#lb-video-bookmark'), e => {
+  bindHoldAction($('#lb-video-bookmark'), async e => {
     e.preventDefault();
     e.stopPropagation();
     const photo = state.lightboxPhotos[state.lightboxIndex];
+    if (isBookMedia(photo)) {
+      const page = window.EchoGalleryPDFReader?.getCurrentPage();
+      if (!page || !canEditBookmarks()) return;
+      const token = state.lightboxPlaybackToken;
+      try {
+        const entry = await loadBookBookmarks(photo);
+        if (state.lightboxPlaybackToken !== token || state.lightboxPhotos[state.lightboxIndex] !== photo) return;
+        const slot = Array.from({ length: 10 }, (_, i) => i + 1).find(i => !entry.slots.has(i) && !entry.saving.has(i));
+        if (slot) await activateBookBookmark(photo, slot, page, token);
+        else showToast(copyText('app.interface.s_088a54f63c'));
+      } catch (_) {
+        showToast(copyText('app.lightbox.pdfBookmarkLoadFailed'));
+      }
+      return;
+    }
     const result = addVideoBookmarkAtCurrentTime(photo, $('#lb-video'));
     if (result.ok) {
       showToast(copyText('app.interface.d_9dd0a13c2e', { v0: (result.slot) }));
@@ -17649,7 +17951,8 @@ function bindGlobal() {
   });
   document.addEventListener('visibilitychange', () => {
     syncMediaLoadingActivity();
-    if (!document.hidden && lightboxIsInteractive() && !isVideoMedia(state.lightboxPhotos[state.lightboxIndex])) lbRender();
+    const photo = state.lightboxPhotos[state.lightboxIndex];
+    if (!document.hidden && lightboxIsInteractive() && !isVideoMedia(photo) && !isBookMedia(photo)) lbRender();
     if (document.hidden) {
       cancelLightboxTouchGesture();
       resetLightboxTrackpad();
@@ -17781,7 +18084,10 @@ function bindGlobal() {
       e.stopPropagation();
       const slot = Number(bookmarkDelete.dataset.videoBookmarkDelete);
       const photo = state.lightboxPhotos[state.lightboxIndex];
-      if (slot && deleteVideoBookmarkSlot(photo, slot)) {
+      const removed = slot && (isBookMedia(photo)
+        ? canEditBookmarks() && setBookBookmarkSlot(photo, slot, 0)
+        : deleteVideoBookmarkSlot(photo, slot));
+      if (removed) {
         showToast(copyText('app.interface.d_72a35bb91f', { v0: (slot) }));
         refreshVideoBookmarkMenu();
       }
@@ -17791,6 +18097,13 @@ function bindGlobal() {
     if (bookmarkAction) {
       const slot = Number(bookmarkAction.dataset.videoBookmarkSlot);
       const photo = state.lightboxPhotos[state.lightboxIndex];
+      if (slot && isBookMedia(photo)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const page = window.EchoGalleryPDFReader?.getCurrentPage();
+        void activateBookBookmark(photo, slot, page, state.lightboxPlaybackToken);
+        return;
+      }
       const video = $('#lb-video');
       const bookmark = getVideoBookmarkSlot(photo, slot);
       if (slot && video && !video.classList.contains('hidden')) {
@@ -17993,8 +18306,13 @@ function bindGlobal() {
     if (e.target.matches('[data-video-bookmark-name]')) {
       const slot = Number(e.target.dataset.videoBookmarkName);
       const photo = state.lightboxPhotos[state.lightboxIndex];
-      const bookmark = getVideoBookmarkSlot(photo, slot);
-      if (bookmark && canEditBookmarks()) setVideoBookmarkSlot(photo, slot, bookmark.time, e.target.value);
+      if (isBookMedia(photo)) {
+        const bookmark = bookBookmarkStates.get(photo)?.slots.get(slot);
+        if (bookmark && canEditBookmarks()) setBookBookmarkSlot(photo, slot, bookmark.page, e.target.value);
+      } else {
+        const bookmark = getVideoBookmarkSlot(photo, slot);
+        if (bookmark && canEditBookmarks()) setVideoBookmarkSlot(photo, slot, bookmark.time, e.target.value);
+      }
     }
     if (e.target.matches('#lb-slideshow-interval')) updateSlideshowSetting('interval', parseInt(e.target.value, 10) * 1000);
     if (e.target.matches('#lb-zoom')) setLightboxZoom(parseInt(e.target.value, 10));
@@ -18169,9 +18487,7 @@ async function openLightbox(photos, index, options = {}) {
   state.lightboxReturnInFlight = false;
   state.lightboxReturnTargetID = null;
   state.lightboxDebugControls = !!options.debugControls;
-  if (state.lightboxReturnView === 'random-album' && target && target.id) {
-    state.randomAlbumLastViewedPhotoID = Number(target.id);
-  }
+  saveRandomAlbumPosition(target);
   state.slideshowRandomQueue = [];
   state.videoSurfaceSwipe = null;
   state.lightboxSwipe = null;
@@ -18204,7 +18520,7 @@ function closeLightbox() {
   lightboxImageTapClickUntil = 0;
   state.lightboxSuppressLoading = false;
   // Save before destroying the PDF reader: hide() resets its current page.
-  saveCurrentVideoResumePosition({ quiet: true });
+  saveCurrentMediaResumePosition({ quiet: true });
   flushPendingVideoPlaybackPreference(undefined, { keepalive: true });
   cancelVideoSoundtrackRequest($('#lb-video'));
   window.EchoGalleryDanmaku?.stop();
@@ -18484,7 +18800,7 @@ async function lbGoTo(index, options = {}) {
   const video = $('#lb-video');
   cancelVideoSoundtrackRequest(video);
   if (video) {
-    saveCurrentVideoResumePosition({ quiet: true });
+    saveCurrentMediaResumePosition({ quiet: true });
     flushPendingVideoPlaybackPreference();
     video.pause();
     syncTouchPlaybackButton(null, null);
@@ -18503,10 +18819,7 @@ async function lbGoTo(index, options = {}) {
   state.lightboxSuppressLoading = true;
   state.lightboxIndex = index;
   showLightboxFavoriteActivity();
-  if (state.lightboxReturnView === 'random-album') {
-    const photo = state.lightboxPhotos[state.lightboxIndex];
-    if (photo && photo.id) state.randomAlbumLastViewedPhotoID = Number(photo.id);
-  }
+  saveRandomAlbumPosition(state.lightboxPhotos[state.lightboxIndex]);
   if (state.slideshowMode === 'random' && !options.fromSlideshow) resetRandomQueue();
   if (options.fromSlideshow) ensureSlideshowHasMoreSoon({ pages: 1 });
   lbRender(options);
@@ -18668,10 +18981,16 @@ function lbRender(options = {}) {
       img.removeAttribute('src');
       const pdfHost = $('#lb-pdf-reader');
       $('#lightbox')?.classList.add('lightbox-pdf-open');
+      if (!isRootDebugMedia(p)) {
+        void loadBookBookmarks(p).then(() => {
+          if (state.lightboxPlaybackToken === renderToken) updateVideoBookmarkButton(p);
+        }).catch(() => {});
+      }
       window.EchoGalleryPDFReader?.load(pdfHost, mediaFileURL(p), {
+        fileSize: p.size,
         previousLabel: copyText('app.lightbox.pdfPreviousPage'),
         nextLabel: copyText('app.lightbox.pdfNextPage'),
-        pageNumber: state.continueLastVideoPosition ? Number(p.reading_page) || 1 : 1,
+        pageNumber: state.continueLastBookPosition ? Number(p.reading_page) || 1 : 1,
         defaultTwoPage: state.booksDefaultTwoPage !== false,
       }).then(pageCount => {
         if (state.lightboxPlaybackToken !== renderToken || !$('#lightbox')?.classList.contains('open')) return;

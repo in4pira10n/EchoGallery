@@ -570,6 +570,55 @@ func TestListRandomPhotos_PaginatesWithoutLoadingAll(t *testing.T) {
 	}
 }
 
+func TestListRandomPhotos_StartUUIDContinuesAcrossShuffleWrap(t *testing.T) {
+	db := newTestDB(t)
+	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 7; i++ {
+		p := makePhoto(1, base.Add(time.Duration(i)*time.Hour))
+		p.UUID = fmt.Sprintf("start-random-%d", i+1)
+		p.RandomSortKey = int64(i + 1)
+		if err := db.SavePhoto(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		key  int64
+		want []int64
+	}{
+		{name: "start before seed", key: 2, want: []int64{2, 3, 4}},
+		{name: "start after seed", key: 6, want: []int64{6, 7, 1, 2, 3, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page, err := db.ListRandomPhotos(storage.RandomPhotosParams{
+				UserID: 1, Seed: 5, StartUUID: fmt.Sprintf("start-random-%d", tc.key), Limit: 2,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]int64, 0, 7)
+			for {
+				for _, photo := range page.Photos {
+					got = append(got, photo.RandomSortKey)
+				}
+				if !page.HasMore {
+					break
+				}
+				page, err = db.ListRandomPhotos(storage.RandomPhotosParams{
+					UserID: 1, Seed: 5, Cursor: page.NextCursor, Limit: 2, SkipTotal: true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("start position order = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestListRandomPhotosToleratesUnparseableTakenAt(t *testing.T) {
 	db := newTestDB(t)
 	uploadedAt := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)

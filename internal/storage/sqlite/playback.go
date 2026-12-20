@@ -120,6 +120,7 @@ func normalizePlaybackBookmarks(bookmarks []storage.VideoPlaybackBookmark) []sto
 		normalized = append(normalized, storage.VideoPlaybackBookmark{
 			Slot: slot,
 			Time: timeValue,
+			Page: max(0, bookmark.Page),
 			Name: strings.TrimSpace(bookmark.Name),
 		})
 	}
@@ -144,4 +145,34 @@ func (s *DB) SaveBookReadingPage(photoID int64, page int) error {
 		return fmt.Errorf("save book reading page: %w", err)
 	}
 	return nil
+}
+
+// SaveBookBookmark changes a single slot atomically so concurrent edits to
+// different slots and reading progress can share the same preference row.
+func (s *DB) SaveBookBookmark(photoID int64, bookmark storage.VideoPlaybackBookmark) error {
+	replacement := []storage.VideoPlaybackBookmark{}
+	if bookmark.Page > 0 {
+		replacement = append(replacement, bookmark)
+	}
+	data, err := json.Marshal(replacement)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
+		INSERT INTO video_playback_preferences (photo_id, bookmarks_json, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(photo_id) DO UPDATE SET
+			bookmarks_json = (
+				SELECT json_group_array(json(value)) FROM (
+					SELECT value FROM json_each(
+						CASE WHEN json_valid(video_playback_preferences.bookmarks_json)
+							THEN video_playback_preferences.bookmarks_json ELSE '[]' END
+					) WHERE json_extract(value, '$.slot') IS NOT ?
+					UNION ALL
+					SELECT value FROM json_each(excluded.bookmarks_json)
+				)
+			),
+			updated_at = excluded.updated_at
+	`, photoID, string(data), time.Now(), bookmark.Slot)
+	return err
 }

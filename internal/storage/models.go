@@ -152,6 +152,7 @@ type VideoAudioTrackPreference struct {
 type VideoPlaybackBookmark struct {
 	Slot int    `json:"slot"`
 	Time int64  `json:"time"`
+	Page int    `json:"page,omitempty"`
 	Name string `json:"name,omitempty"`
 }
 
@@ -261,6 +262,7 @@ type SearchPhotosParams struct {
 
 // RandomPhotosParams 查询乱序相册媒体参数。
 type RandomPhotosParams struct {
+	StartUUID    string
 	OnlyFavorite bool
 	AlbumIDs     []int64
 	UserID       int64
