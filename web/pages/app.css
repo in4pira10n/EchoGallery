@@ -2214,6 +2214,25 @@ body.selection-mode .date-select-all {
   white-space: nowrap;
 }
 
+#content .album-card.album-card-focused {
+  background: color-mix(in srgb, var(--card) 75%, var(--accent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 65%, transparent),
+    0 12px 28px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* The album cursor already draws a focus ring in the library accent. */
+#content .album-card.album-card-focused:focus {
+  outline: none;
+}
+
+@media (forced-colors: active) {
+  #content .album-card.album-card-focused,
+  #content .album-card.album-card-focused:focus {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 .album-card.list .album-cover {
   width: 100%;
   min-height: 0;
@@ -2669,6 +2688,12 @@ body.selection-mode .date-select-all {
     transform .34s cubic-bezier(.22, 1, .36, 1),
     visibility .24s linear;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Only the temporary badge shown with the progress controls. */
+.lightbox-activity-favorite.active {
+  top: calc(max(20px, env(safe-area-inset-top)) + 4px);
+  right: calc(max(24px, env(safe-area-inset-right)) + 4px);
 }
 
 .lightbox-activity-favorite svg {

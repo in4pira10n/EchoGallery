@@ -1684,6 +1684,9 @@
       "s_smart_preview_prompt": "填写条件后查看匹配样例",
       "s_smart_preview_empty": "暂无匹配媒体",
       "runtime": {
+        "mediaEditUndone": "已撤销操作",
+        "mediaEditRedone": "已重做操作",
+        "mediaEditFailed": "有 {count} 项媒体未能更新。",
         "libraryLoadFailed": "无法载入资源库，请检查连接后重试。",
         "libraryLoadRetry": "重试",
         "mediaKindFilterAria": "媒体类型筛选",

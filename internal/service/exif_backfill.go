@@ -3,12 +3,12 @@ package service
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"reflect"
 	"sync"
 	"time"
 
-	imgpkg "echogallery/internal/image"
 	"echogallery/internal/media"
 	"echogallery/internal/storage"
 )
@@ -316,14 +316,14 @@ func (s *PhotoService) repairMediaMetadata(ctx context.Context, photo *storage.P
 	}
 	switch photo.MediaKind {
 	case storage.MediaKindVideo:
-		return s.repairVideoMetadata(ctx, photo, userID, path, info.ModTime())
+		return s.repairVideoMetadata(ctx, photo, userID, path, info)
 	default:
-		return s.repairImageMetadata(ctx, photo, userID, path, info.ModTime())
+		return s.repairImageMetadata(ctx, photo, userID, path, info)
 	}
 }
 
-func (s *PhotoService) repairImageMetadata(ctx context.Context, photo *storage.Photo, userID int64, path string, fallbackTime time.Time) (bool, bool, error) {
-	meta, err := imgpkg.ExtractMetaFromPathContext(ctx, path, photo.OriginalName, fallbackTime)
+func (s *PhotoService) repairImageMetadata(ctx context.Context, photo *storage.Photo, userID int64, path string, info fs.FileInfo) (bool, bool, error) {
+	meta, err := extractImageCaptureMetadata(ctx, path, photo.OriginalName, info)
 	if err != nil {
 		return false, false, err
 	}
@@ -348,7 +348,7 @@ func (s *PhotoService) repairImageMetadata(ctx context.Context, photo *storage.P
 	return true, false, nil
 }
 
-func (s *PhotoService) repairVideoMetadata(ctx context.Context, photo *storage.Photo, userID int64, path string, fallbackTime time.Time) (bool, bool, error) {
+func (s *PhotoService) repairVideoMetadata(ctx context.Context, photo *storage.Photo, userID int64, path string, info fs.FileInfo) (bool, bool, error) {
 	meta, err := media.ProbeVideoContext(ctx, path)
 	if err != nil {
 		return false, false, err
@@ -359,10 +359,7 @@ func (s *PhotoService) repairVideoMetadata(ctx context.Context, photo *storage.P
 	if err := ctx.Err(); err != nil {
 		return false, false, err
 	}
-	nextTakenAt := fallbackTime
-	if !meta.TakenAt.IsZero() {
-		nextTakenAt = meta.TakenAt
-	}
+	nextTakenAt := captureTime(path, info, meta.TakenAt)
 	nextExif := videoMetaEXIF(meta)
 	if videoMetadataUnchanged(photo, nextTakenAt, nextExif, meta.Width, meta.Height, meta.DurationMS) {
 		return false, true, nil

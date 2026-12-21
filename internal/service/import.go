@@ -1267,7 +1267,7 @@ func (s *PhotoService) importExistingPhotoFileContext(ctx context.Context, job i
 	}
 	if imgpkg.SupportedMimeTypes[mimeType] {
 		meta, err := scanIO(ctx, job.path, func() (*imgpkg.Meta, error) {
-			return imgpkg.ExtractMetaFromPathContext(ctx, job.path, job.originalName, info.ModTime())
+			return extractImageCaptureMetadata(ctx, job.path, job.originalName, info)
 		})
 		if err != nil {
 			return nil, false, fmt.Errorf("解析图片失败 %s: %w", job.path, err)
@@ -1307,9 +1307,11 @@ func (s *PhotoService) importExistingPhotoFileContext(ctx context.Context, job i
 	if err != nil {
 		videoMeta = &media.VideoMeta{FormatName: strings.TrimPrefix(filepath.Ext(job.originalName), ".")}
 	}
-	takenAt := info.ModTime()
-	if videoMeta != nil && !videoMeta.TakenAt.IsZero() {
-		takenAt = videoMeta.TakenAt
+	takenAt, err := scanIO(ctx, job.path, func() (time.Time, error) {
+		return captureTime(job.path, info, videoMeta.TakenAt), nil
+	})
+	if err != nil {
+		return nil, false, err
 	}
 	photoUUID := uuid.New().String()
 	photo := &storage.Photo{
@@ -1377,7 +1379,7 @@ func (s *PhotoService) refreshExistingImportedPhotoMetadata(ctx context.Context,
 	}
 	if imgpkg.SupportedMimeTypes[mimeType] {
 		meta, err := scanIO(ctx, job.path, func() (*imgpkg.Meta, error) {
-			return imgpkg.ExtractMetaFromPathContext(ctx, job.path, job.originalName, info.ModTime())
+			return extractImageCaptureMetadata(ctx, job.path, job.originalName, info)
 		})
 		if err != nil {
 			return nil
@@ -1400,9 +1402,11 @@ func (s *PhotoService) refreshExistingImportedPhotoMetadata(ctx context.Context,
 	if err != nil || videoMeta == nil {
 		return nil
 	}
-	takenAt := info.ModTime()
-	if !videoMeta.TakenAt.IsZero() {
-		takenAt = videoMeta.TakenAt
+	takenAt, err := scanIO(ctx, job.path, func() (time.Time, error) {
+		return captureTime(job.path, info, videoMeta.TakenAt), nil
+	})
+	if err != nil {
+		return err
 	}
 	exif := videoMetaEXIF(videoMeta)
 	if err := ctx.Err(); err != nil {

@@ -15,7 +15,7 @@ function loadFunctions(context, names) {
   }
 }
 
-test('view in album returns through parent albums and never to the originating tab', () => {
+test('view in album returns through parent albums and never to the originating tab', async () => {
   const root = { id: 1 }, child = { id: 2 };
   for (const sourceView of ['timeline', 'random-album', 'favorites']) {
     const calls = [];
@@ -26,15 +26,18 @@ test('view in album returns through parent albums and never to the originating t
       showTimelineLocateBlocking() {}, closeLightbox() {},
       cancelAlbumLocate() {},
       parentAlbumFor: album => album.id === child.id ? root : null,
-      openAlbumDetail: album => { context.state.currentAlbum = album; context.state.view = 'album-detail'; calls.push(album.id); },
-      switchView: view => calls.push(view),
+      activeLibraryIdentity: () => 'fixture',
+      albumMatchesKindFilter: () => true,
+      restoreAlbumCardCursor: (album, cardKey) => { calls.push([album?.id ?? 'albums', cardKey]); return true; },
+      openAlbumDetail: album => { context.state.currentAlbum = album; context.state.currentAlbumID = album.id; context.state.view = 'album-detail'; calls.push(album.id); },
+      switchView: view => { context.state.view = view; calls.push(view); },
     });
     loadFunctions(context, ['openInAlbum', 'returnToAlbumParent']);
     context.openInAlbum(child, 42);
     assert.equal(context.state.pendingAlbumPhotoID, 42);
-    context.returnToAlbumParent();
-    context.returnToAlbumParent();
-    assert.deepEqual(calls, [2, 1, 'albums']);
+    await context.returnToAlbumParent();
+    await context.returnToAlbumParent();
+    assert.deepEqual(calls, [2, 1, [1, '2'], 'albums', ['albums', '1']]);
   }
 });
 

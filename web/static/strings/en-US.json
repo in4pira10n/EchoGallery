@@ -1684,6 +1684,9 @@
       "s_smart_preview_prompt": "Enter conditions to preview matches",
       "s_smart_preview_empty": "No matching media",
       "runtime": {
+        "mediaEditUndone": "Action undone",
+        "mediaEditRedone": "Action redone",
+        "mediaEditFailed": "Could not update {count} media items.",
         "libraryLoadFailed": "Unable to load this library. Check its connection and try again.",
         "libraryLoadRetry": "Retry",
         "mediaKindFilterAria": "Filter by media type",

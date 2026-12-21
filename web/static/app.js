@@ -5781,6 +5781,32 @@ function isMacPlatform() {
   const platform = String(navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
   return platform.includes('mac') || platform.includes('iphone') || platform.includes('ipad');
 }
+function handleLibraryEditorReturn(e) {
+  if (e.key !== 'Enter' || e.isComposing || e.target?.tagName === 'TEXTAREA'
+      || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || _ctxMenu || state.blockingInteraction) return false;
+  // Safari can leave focus on the page behind a dialog opened by mouse.
+  const overlays = $$('.modal-overlay.open');
+  const modal = overlays[overlays.length - 1];
+  if (!modal?._libraryEditorReturn) return false;
+  if (modal.contains(e.target) && e.target.closest?.('button, [role="button"], input[type="color"]')) return false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat) modal._libraryEditorReturn();
+  return true;
+}
+function handleRootViewEscape(e) {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey
+      || shouldIgnoreGlobalShortcut(e.target) || !isAllowedRootView(state.view)) return false;
+  const leading = $('#topbar-leading');
+  if (!leading || leading.inert) return false;
+  // Dispatch the real leading action so its permission and disabled states apply.
+  const button = leading.querySelector('button');
+  if (!button || button.disabled || button.closest('[hidden]') || !button.getClientRects().length) return false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat) button.click();
+  return true;
+}
 function handleViewNumberShortcut(e) {
   if (state.blockingInteraction) {
     e.preventDefault();
@@ -8542,14 +8568,10 @@ function getAlbumBackPreview() {
 async function completeAlbumSwipeBack(preview) {
   if (preview.library !== activeLibraryIdentity(state.serverSettings)) return false;
   disconnectLoadMoreObserver();
-  if (preview.destination.direct) {
-    state.albumDirectMediaOnlyID = null;
-    state.albumDetailLoadedKey = '';
-    await renderAlbumDetail();
-  } else {
-    await returnToAlbumParent();
+  const restored = await returnToAlbumParent();
+  if (!restored && preview.library === activeLibraryIdentity(state.serverSettings)) {
+    window.scrollTo({ top: preview.scrollY, left: 0, behavior: 'instant' });
   }
-  window.scrollTo({ top: preview.scrollY, left: 0, behavior: 'instant' });
   pageEdgeFades?.measure();
   return true;
 }
@@ -8699,6 +8721,7 @@ function bindNav() {
       }
       closeNavPicker();
       if (a.dataset.view === 'albums' && isActive) {
+        albumCardCursors.delete(albumCardPageKey());
         invalidateAlbumListState();
         albumBackPreviews.clear();
         albumContentRevision++;
@@ -11045,14 +11068,12 @@ function openLibraryEditorModal(row = null, bindRow = null) {
   modal.addEventListener('click', e => {
     if (e.target === modal) close();
   });
-  modal.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing || event.target?.tagName === 'TEXTAREA') return;
-    event.preventDefault();
+  modal._libraryEditorReturn = () => {
     const action = editing && switchButton && !switchButton.hidden
       ? switchButton
       : $('#library-editor-save', modal);
     if (action && !action.disabled) action.click();
-  });
+  };
   $('#library-editor-save', modal).addEventListener('click', async () => {
     await persistLibraryDraft($('#library-editor-save', modal), {
       activate: false,
@@ -15831,8 +15852,101 @@ function removeFavoritePhotoFromUI(photoId) {
 }
 
 async function setPhotoFavorite(photoId, favorite, superFavorite = false) {
+  const scope = mediaEditScope();
   await api.put(`/api/media/${photoId}/favorite`, { favorite: !!favorite || !!superFavorite, super_favorite: !!superFavorite });
-  updatePhotoFavoriteInCollections(photoId, !!favorite || !!superFavorite, !!superFavorite);
+  if (scope === mediaEditScope()) updatePhotoFavoriteInCollections(photoId, !!favorite || !!superFavorite, !!superFavorite);
+}
+
+let undoMediaEdit = null;
+let redoMediaEdit = null;
+let mediaEditPending = false;
+function mediaEditScope() {
+  return JSON.stringify([currentUsername(), activeLibraryIdentity(state.serverSettings)]);
+}
+function recordMediaEdit(scope, kind, entries) {
+  if (!entries.length || scope !== mediaEditScope()) return;
+  undoMediaEdit = { scope, kind, entries };
+  redoMediaEdit = null;
+}
+function handleMediaEditHistoryShortcut(e) {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.key.toLowerCase() !== 'z'
+      || !(isMacPlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+      || shouldIgnoreGlobalShortcut(e.target) || state.searchOpen || state.blockingInteraction || _ctxMenu
+      || document.querySelector('.modal-overlay.open, .timeline-locate-blocking') || !canWriteMedia()) return false;
+  const redo = e.shiftKey;
+  const edit = redo ? redoMediaEdit : undoMediaEdit;
+  if (!mediaEditPending && (!edit || edit.scope !== mediaEditScope())) return false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat && !mediaEditPending) void replayMediaEdit(edit, redo);
+  return true;
+}
+async function replayMediaEdit(edit, redo) {
+  mediaEditPending = true;
+  const completed = [];
+  try {
+    for (const entry of edit.entries) {
+      if (edit.scope !== mediaEditScope()) return;
+      try {
+        if (edit.kind === 'favorite') {
+          await setPhotoFavorite(entry.id, !redo, !redo && entry.superFavorite);
+        } else if (redo) {
+          await api.del(`/api/media/${entry.id}`);
+        } else {
+          await api.post(`/api/media/${entry.id}/restore`, {});
+        }
+        completed.push(entry);
+      } catch (error) {
+        console.error('Media edit replay failed', entry.id, error);
+      }
+    }
+    if (edit.scope !== mediaEditScope()) return;
+    if (completed.length) {
+      // On partial success, only replay the subset whose state actually changed.
+      if (redo) {
+        redoMediaEdit = null;
+        undoMediaEdit = { ...edit, entries: completed };
+      } else {
+        undoMediaEdit = null;
+        redoMediaEdit = { ...edit, entries: completed };
+      }
+      const ids = completed.map(entry => entry.id);
+      const lightbox = $('#lightbox');
+      const photo = state.lightboxPhotos[state.lightboxIndex];
+      const affectsOpenMedia = lightbox?.classList.contains('open') && ids.some(id => Number(id) === Number(photo?.id));
+      if (edit.kind === 'favorite') {
+        for (const entry of completed) updateFavoriteButtonsInDOM(entry.id, !redo, !redo && entry.superFavorite);
+        if (affectsOpenMedia) {
+          if (redo && state.view === 'favorites') closeLightbox();
+          else {
+            updateLightboxFavoriteButton(photo);
+            showLightboxFavoriteActivity();
+          }
+        }
+        if (redo && state.view === 'favorites' && !lightbox?.classList.contains('open')) ids.forEach(removeFavoritePhotoFromUI);
+        refreshFavoritesAfterChange();
+      } else if (redo) {
+        if (affectsOpenMedia) closeLightbox();
+        removeDeletedPhotosFromUI(ids);
+        invalidateTrashViewState();
+        if (state.view === 'trash') void renderTrash();
+      } else {
+        invalidateRestoredMediaViewState();
+        invalidateTrashViewState();
+        if (isPhotoWallView() || ['albums', 'album-detail', 'trash'].includes(state.view)) {
+          disconnectLoadMoreObserver();
+          void renderView();
+        }
+      }
+    }
+    if (completed.length < edit.entries.length) {
+      showToast(copyText('app.interface.runtime.mediaEditFailed', { count: edit.entries.length - completed.length }), 3200);
+    } else {
+      showToast(redo ? copyText('app.interface.runtime.mediaEditRedone') : copyText('app.interface.runtime.mediaEditUndone'));
+    }
+  } finally {
+    mediaEditPending = false;
+  }
 }
 
 function updateLightboxFavoriteButton(photo) {
@@ -15895,8 +16009,18 @@ async function toggleFavorite(photo, { mode = 'click', sourceButton = null } = {
   if (!next) return;
   const nextFavorite = next.favorite;
   const nextSuperFavorite = next.superFavorite;
+  if (mediaEditPending) return;
+  const scope = mediaEditScope();
+  const previous = { id: photo.id, superFavorite: !!photo.is_super_favorite };
+  mediaEditPending = true;
   try {
     await setPhotoFavorite(photo.id, nextFavorite, nextSuperFavorite);
+    if (scope !== mediaEditScope()) return;
+    if (!nextFavorite) recordMediaEdit(scope, 'favorite', [previous]);
+    else {
+      if (undoMediaEdit?.kind === 'favorite' && undoMediaEdit.entries.some(entry => entry.id === photo.id)) undoMediaEdit = null;
+      redoMediaEdit = null;
+    }
     const knownPhoto = findKnownPhotoByID(photo.id) || photo;
     applyFavoriteStateToPhoto(knownPhoto, nextFavorite, nextSuperFavorite);
     updateFavoriteButtonsInDOM(photo.id, nextFavorite, nextSuperFavorite, {
@@ -15919,23 +16043,39 @@ async function toggleFavorite(photo, { mode = 'click', sourceButton = null } = {
     showToast(favoriteToastForTransition(next, knownPhoto));
   } catch (e) {
     showToast(copyText('app.interface.s_e80d7fcdfc') + ((e && e.error) || e), 3200);
+  } finally {
+    mediaEditPending = false;
   }
 }
 
 async function unfavoriteSelected() {
   if (!canWriteMedia()) return forbidVisitorAction();
-  if (!state.selected.size) return;
-  const ids = [...state.selected];
-  for (const id of ids) {
-    try {
-      await setPhotoFavorite(id, false);
-    } catch (e) {
-      console.error("取消收藏失败:", id, e);
+  if (!state.selected.size || mediaEditPending) return;
+  const scope = mediaEditScope();
+  const entries = [...state.selected].flatMap(id => {
+    const photo = findKnownPhotoByID(id);
+    return photo?.is_favorite || photo?.is_super_favorite ? [{ id, superFavorite: !!photo.is_super_favorite }] : [];
+  });
+  const completed = [];
+  mediaEditPending = true;
+  try {
+    for (const entry of entries) {
+      if (scope !== mediaEditScope()) return;
+      try {
+        await setPhotoFavorite(entry.id, false);
+        completed.push(entry);
+      } catch (e) {
+        console.error("取消收藏失败:", entry.id, e);
+      }
     }
+    if (scope !== mediaEditScope()) return;
+    recordMediaEdit(scope, 'favorite', completed);
+    resetFavoritePage();
+    clearSelection();
+    if (state.view === 'favorites') void switchView('favorites');
+  } finally {
+    mediaEditPending = false;
   }
-  resetFavoritePage();
-  clearSelection();
-  switchView('favorites');
 }
 
 function deselectFavoriteSelected() {
@@ -15964,14 +16104,23 @@ function deselectFavoriteSelected() {
 
 async function deleteSinglePhoto(photoId) {
   if (!canWriteMedia()) return forbidVisitorAction();
-  if (!(await appConfirm(copyText('app.interface.s_a47c3bbc8a'), { danger: true }))) return;
+  const scope = mediaEditScope();
+  if (mediaEditPending || !(await appConfirm(copyText('app.interface.s_a47c3bbc8a'), { danger: true }))) return;
+  if (scope !== mediaEditScope() || mediaEditPending) return;
+  mediaEditPending = true;
   try {
     await api.del(`/api/media/${photoId}`);
+    if (scope !== mediaEditScope()) return;
+    recordMediaEdit(scope, 'trash', [{ id: photoId }]);
+    if ($('#lightbox')?.classList.contains('open') && Number(state.lightboxPhotos[state.lightboxIndex]?.id) === Number(photoId)) closeLightbox();
     removeDeletedPhotosFromUI([photoId]);
     invalidateTrashViewState();
     showToast(copyText('app.interface.s_54e2ac947c'));
+  } catch (e) {
+    showToast(copyText('app.interface.s_5a5a8a09cc') + (e.error || e), 3200);
+  } finally {
+    mediaEditPending = false;
   }
-  catch(e) { showToast(copyText('app.interface.s_5a5a8a09cc') + (e.error || e), 3200); }
 }
 
 async function hardDeleteSinglePhoto(photoId) {
@@ -16104,26 +16253,37 @@ function selectAllInGroup(groupEl) {
 }
 async function deleteSelected() {
   if (!canWriteMedia()) return forbidVisitorAction();
-  if (!state.selected.size) return;
-  if (!(await appConfirm(copyText('app.interface.d_bec7e0bdc2', { v0: (state.selected.size) }), { danger: true }))) return;
   const ids = [...state.selected];
+  const scope = mediaEditScope();
+  if (!ids.length || mediaEditPending) return;
+  if (!(await appConfirm(copyText('app.interface.d_bec7e0bdc2', { v0: ids.length }), { danger: true }))) return;
+  if (scope !== mediaEditScope() || mediaEditPending) return;
   const deleted = [];
   const failed = [];
-  for (const id of ids) {
-    try {
-      await api.del(`/api/media/${id}`);
-      deleted.push(id);
-    } catch (e) {
-      failed.push(id);
-      console.error(e);
+  mediaEditPending = true;
+  try {
+    for (const id of ids) {
+      if (scope !== mediaEditScope()) return;
+      try {
+        await api.del(`/api/media/${id}`);
+        deleted.push(id);
+      } catch (e) {
+        failed.push(id);
+        console.error(e);
+      }
     }
-  }
-  removeDeletedPhotosFromUI(deleted);
-  if (deleted.length) invalidateTrashViewState();
-  if (failed.length) {
-    showToast(copyText('app.interface.d_c0a199de2e', { v0: (deleted.length), v1: (failed.length) }));
-  } else if (deleted.length) {
-    showToast(copyText('app.interface.d_f8534f24f5', { v0: (deleted.length) }));
+    if (scope !== mediaEditScope()) return;
+    recordMediaEdit(scope, 'trash', deleted.map(id => ({ id })));
+    if ($('#lightbox')?.classList.contains('open') && deleted.includes(state.lightboxPhotos[state.lightboxIndex]?.id)) closeLightbox();
+    removeDeletedPhotosFromUI(deleted);
+    if (deleted.length) invalidateTrashViewState();
+    if (failed.length) {
+      showToast(copyText('app.interface.d_c0a199de2e', { v0: deleted.length, v1: failed.length }));
+    } else if (deleted.length) {
+      showToast(copyText('app.interface.d_f8534f24f5', { v0: deleted.length }));
+    }
+  } finally {
+    mediaEditPending = false;
   }
 }
 
@@ -16196,7 +16356,12 @@ function removeDeletedPhotosFromUI(ids) {
   removePhotoIDsFromList(state.randomAlbumPhotos, idSet);
   const removedAlbumPhotos = removePhotoIDsFromList(state.albumPhotos, idSet);
   removePhotoIDsFromList(state.memoryPhotos, idSet);
+  const currentLightboxPhoto = state.lightboxPhotos[state.lightboxIndex];
   removePhotoIDsFromList(state.lightboxPhotos, idSet);
+  if (currentLightboxPhoto && !idSet.has(Number(currentLightboxPhoto.id))) {
+    const index = state.lightboxPhotos.indexOf(currentLightboxPhoto);
+    if (index >= 0) state.lightboxIndex = index;
+  }
   if (removedFavorites) {
     state.favoriteTotal = Math.max(0, (state.favoriteTotal || 0) - removedFavorites);
   }
@@ -16444,8 +16609,10 @@ async function renderAlbums() {
   }
   try {
     await ensureAlbumsLoaded();
-    renderAlbumGrid();
-  } catch(e) { $('#content').innerHTML = `<p style="color:var(--danger)">${escapeHTML(copyText('app.interface.runtime.loadFailed'))}</p>`; }
+    if (state.view === 'albums') renderAlbumGrid();
+  } catch(e) {
+    if (state.view === 'albums') $('#content').innerHTML = `<p style="color:var(--danger)">${escapeHTML(copyText('app.interface.runtime.loadFailed'))}</p>`;
+  }
 }
 
 async function ensureAlbumsLoaded() {
@@ -16468,6 +16635,7 @@ function renderAlbumGrid() {
   albums.forEach(a => grid.appendChild(makeAlbumCard(a)));
   wrap.innerHTML = '';
   wrap.appendChild(grid);
+  restoreAlbumCardCursor(null);
 }
 
 function isFolderAlbum(album) {
@@ -16604,13 +16772,103 @@ function parentAlbumFor(album) {
   return findAlbumByPath(albumParentPath(album));
 }
 
-function returnToAlbumParent(album = state.currentAlbum) {
-  const parent = parentAlbumFor(album);
-  if (parent) {
-    return openAlbumDetail(parent);
+// Store card positions only within the Albums hierarchy.
+const albumCardCursors = new Map();
+function albumCardPageKey(album = null) {
+  return JSON.stringify([activeLibraryIdentity(state.serverSettings), album?.id ?? null, album ? '' : state.albumKindFilter]);
+}
+function visibleAlbumCards() {
+  return $$('#content :is(#album-grid-wrap, #album-child-wrap) .album-card[data-album-card-key]');
+}
+function setAlbumCardCursor(card, { reveal = false } = {}) {
+  const page = card.closest('#album-child-wrap') ? state.currentAlbum : null;
+  const key = albumCardPageKey(page);
+  if (reveal) card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  const rect = card.getBoundingClientRect();
+  albumCardCursors.delete(key);
+  albumCardCursors.set(key, {
+    cardKey: card.dataset.albumCardKey,
+    top: rect.top,
+    visible: rect.bottom > 0 && rect.top < window.innerHeight,
+    width: window.innerWidth,
+  });
+  while (albumCardCursors.size > 32) albumCardCursors.delete(albumCardCursors.keys().next().value);
+  highlightAlbumCard(card);
+}
+function highlightAlbumCard(card) {
+  const previous = $('#content .album-card-focused');
+  if (previous && previous !== card) previous.classList.remove('album-card-focused');
+  card.classList.add('album-card-focused');
+}
+function restoreAlbumCardCursor(album, cardKey, { scroll = false } = {}) {
+  const saved = albumCardCursors.get(albumCardPageKey(album));
+  const key = cardKey ?? saved?.cardKey;
+  if (!key) return false;
+  const card = visibleAlbumCards().find(item => item.dataset.albumCardKey === key);
+  if (!card) return false;
+  if (scroll) {
+    if (saved?.cardKey === key && saved.width === window.innerWidth && saved.visible) {
+      window.scrollBy({ top: card.getBoundingClientRect().top - saved.top, behavior: 'instant' });
+    } else {
+      card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    }
+    setAlbumCardCursor(card);
   } else {
-    return switchView('albums');
+    highlightAlbumCard(card);
   }
+  return true;
+}
+function handleAlbumGridKeyboard(e) {
+  if (!['albums', 'album-detail'].includes(state.view) || e.defaultPrevented || e.isComposing
+      || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || shouldIgnoreGlobalShortcut(e.target)
+      || state.searchOpen || state.blockingInteraction || _ctxMenu
+      || $('#main-nav')?.classList.contains('nav-picker-open')
+      || document.querySelector('.lightbox.open, .modal-overlay.open, .timeline-locate-blocking')) return false;
+  const key = e.key.toLowerCase();
+  if (!['w', 'a', 's', 'd', 'enter', ' '].includes(key)) return false;
+  const cards = visibleAlbumCards();
+  if (!cards.length) return false;
+  const index = cards.findIndex(card => card.classList.contains('album-card-focused'));
+  if ((key === 'enter' || key === ' ') && (index < 0 || e.target?.closest?.('button, a[href]'))) return false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (key === 'enter' || key === ' ') {
+    if (!e.repeat) cards[index].click();
+    return true;
+  }
+  const first = cards[0];
+  const firstRowTop = first.offsetTop;
+  const secondRowIndex = cards.findIndex(card => card.offsetTop > firstRowTop);
+  const columns = secondRowIndex > 0 ? secondRowIndex : cards.length;
+  const step = { w: -columns, a: -1, s: columns, d: 1 }[key];
+  const next = index < 0
+    ? Math.max(0, cards.findIndex(card => card.getBoundingClientRect().bottom > 0))
+    : Math.max(0, Math.min(cards.length - 1, index + step));
+  const card = cards[next];
+  setAlbumCardCursor(card, { reveal: true });
+  card.focus({ preventScroll: true });
+  return true;
+}
+async function returnToAlbumParent(album = state.currentAlbum) {
+  if (!album) return false;
+  const direct = Number(state.albumDirectMediaOnlyID) === Number(album.id)
+    && albumChildAlbumsForDetail(album).length > 0;
+  const parent = direct ? album : parentAlbumFor(album);
+  const cardKey = direct ? `root:${album.id}` : String(album.id);
+  const library = activeLibraryIdentity(state.serverSettings);
+  if (direct) {
+    state.albumDirectMediaOnlyID = null;
+    state.albumDetailLoadedKey = '';
+    await renderAlbumDetail();
+  } else if (parent) {
+    await openAlbumDetail(parent);
+  } else {
+    if (!albumMatchesKindFilter(album, state.albumKindFilter)) state.albumKindFilter = 'all';
+    await switchView('albums');
+  }
+  if (activeLibraryIdentity(state.serverSettings) !== library
+      || (parent ? state.view !== 'album-detail' || Number(state.currentAlbumID) !== Number(parent.id) : state.view !== 'albums')) return false;
+  return restoreAlbumCardCursor(parent, cardKey, { scroll: true });
 }
 
 function makeAlbumCard(album, options = {}) {
@@ -16652,7 +16910,11 @@ function makeAlbumCard(album, options = {}) {
     card.setAttribute('aria-label', copyText('app.interface.d_8f61647a1d', { v0: (title) }));
     return card;
   }
+  card.dataset.albumCardKey = options.rootEntry ? `root:${album.id}` : String(album.id);
+  card.setAttribute('role', 'button');
+  card.tabIndex = -1;
   card.addEventListener('click', () => {
+    if (card.closest('#content')) setAlbumCardCursor(card);
     if (typeof options.onClick === 'function') options.onClick();
     else openAlbumDetail(album);
   });
@@ -16808,15 +17070,7 @@ ${showFolderListing ? '' : `<div class="album-detail-bottom-controls" id="album-
       void renderAlbumDetail();
     }, sort => sort === 'timeline_asc' ? 'timeline_desc' : 'timeline_asc');
   }
-  $('#album-detail-back-btn')?.addEventListener('click', () => {
-    if (showDirectMediaOnly) {
-      state.albumDirectMediaOnlyID = null;
-      state.albumDetailLoadedKey = '';
-      renderAlbumDetail();
-      return;
-    }
-    returnToAlbumParent(album);
-  });
+  $('#album-detail-back-btn')?.addEventListener('click', () => { void returnToAlbumParent(album); });
   $('#album-detail-pill')?.addEventListener('contextmenu', e => {
     e.preventDefault();
     showAlbumContextMenu(e.clientX, e.clientY, album, { includeView: false, mobile: isTouchLikeDevice() });
@@ -16952,6 +17206,7 @@ function renderAlbumChildGrid(albums = []) {
   albums.forEach(album => grid.appendChild(makeAlbumCard(album)));
   wrap.innerHTML = '';
   wrap.appendChild(grid);
+  restoreAlbumCardCursor(parentAlbum);
 }
 function syncAlbumState(updatedAlbum) {
   if (!updatedAlbum || !updatedAlbum.id) return;
@@ -17906,10 +18161,13 @@ function bindGlobal() {
       if (e.key !== 'Escape') return;
     }
     if (typeof handleEchoFrameKeydown === 'function' && handleEchoFrameKeydown(e)) return;
+    if (handleLibraryEditorReturn(e)) return;
     if (handleSearchShortcut(e)) return;
     if (handleViewNumberShortcut(e)) return;
     if (handleAlbumSwitchShortcut(e)) return;
+    if (handleMediaEditHistoryShortcut(e)) return;
     if (handleDeleteShortcut(e)) return;
+    if (handleAlbumGridKeyboard(e)) return;
     if (handlePhotoGridKeyboard(e)) return;
     if (e.key === 'Escape') {
       if (state.searchOpen) {
@@ -17921,10 +18179,18 @@ function bindGlobal() {
         closeContextMenu();
         return;
       }
-      if (!$('#lightbox').classList.contains('open') && state.view === 'album-detail' && !document.querySelector('.modal-overlay.open')) {
-        e.preventDefault();
-        returnToAlbumParent();
-        return;
+      if (!$('#lightbox').classList.contains('open') && !document.querySelector('.modal-overlay.open, .timeline-locate-blocking')) {
+        if ($('#main-nav')?.classList.contains('nav-picker-open')) {
+          closeNavPicker();
+          return;
+        }
+        if (state.view === 'album-detail' && !shouldIgnoreGlobalShortcut(e.target)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) void returnToAlbumParent();
+          return;
+        }
+        if (handleRootViewEscape(e)) return;
       }
       closeContextMenu();
     }
@@ -19701,7 +19967,10 @@ function retryFailedUploads() {
 function renderCreateAlbumModal() {
   return `<div class="modal-overlay library-editor-modal" id="create-album-modal" role="presentation">
   <div class="modal library-editor-card create-album-card" role="dialog" aria-modal="true" aria-labelledby="create-album-title">
-    <div class="modal-title" id="create-album-title">${escapeHTML(copyText('app.createAlbum.title'))}</div>
+    <header class="smart-album-heading">
+      <div class="smart-album-icon"><img id="create-album-kind-icon" src="/static/svg/album-card-user.svg" alt=""></div>
+      <h2 class="modal-title" id="create-album-title">${escapeHTML(copyText('app.createAlbum.title'))}</h2>
+    </header>
     <div class="settings-control">
       <label for="album-name-input"><span>${escapeHTML(copyText('app.createAlbum.nameLabel'))}</span></label>
       <input class="input" id="album-name-input" placeholder="${escapeHTML(copyText('app.createAlbum.namePlaceholder'))}" maxlength="50">
@@ -20281,6 +20550,7 @@ function openCreateAlbumModal(afterCreate = null, smartAlbum = null) {
   modal.dataset.duplicateSmartAlbumId = smartAlbum ? String(smartAlbum.id) : '';
   modal.dataset.createFolder = '';
   $('#create-album-title').textContent = copyText('app.createAlbum.title');
+  $('#create-album-kind-icon').src = '/static/svg/album-card-user.svg';
   $('#create-album-modal .settings-control label span').textContent = copyText('app.createAlbum.nameLabel');
   $('#confirm-album-btn .library-editor-action-label').textContent = copyText('app.createAlbum.confirm');
   $('#album-desc-input').closest('.settings-control').hidden = false;
@@ -20304,6 +20574,7 @@ function openCreateFolderModal() {
   modal.dataset.createFolder = 'true';
   modal.classList.add('open');
   $('#create-album-title').textContent = copyText('app.createAlbum.folderTitle');
+  $('#create-album-kind-icon').src = '/static/svg/album-card-folder.svg';
   $('#create-album-modal .settings-control label span').textContent = copyText('app.createAlbum.folderNameLabel');
   $('#confirm-album-btn .library-editor-action-label').textContent = copyText('app.createAlbum.folderConfirm');
   $('#album-name-input').value = '';

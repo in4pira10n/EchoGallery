@@ -17,7 +17,7 @@ const helpers = ['isFolderAlbum','normalizeAlbumPath','folderAlbumPath','albumRe
   'isRootFolderAlbum','compareAlbumsByPath','albumMatchesKindFilter','albumChildrenForParent',
   'albumChildAlbumsForDetail','albumDirectChildCount','albumDirectMediaCount','albumItemCount',
   'buildAlbumChildrenIndex','clearAlbumChildrenIndex','findAlbumByPath','parentAlbumFor','returnToAlbumParent',
-  'makeAlbumCard','openAlbumDetail','albumDetailPillContent','renderAlbumDetail','renderAlbumChildGrid',
+  'albumCardPageKey','visibleAlbumCards','setAlbumCardCursor','highlightAlbumCard','restoreAlbumCardCursor','handleAlbumGridKeyboard','shouldIgnoreGlobalShortcut','makeAlbumCard','openAlbumDetail','albumDetailPillContent','renderAlbumDetail','renderAlbumChildGrid',
   'renderAlbums','renderAlbumGrid','ensureAlbumsLoaded','renderAlbumViewModeControl','renderTopbarLeadingGroup','renderTopbarGlassButton',
   'renderMediaSortControls','bindMediaSortControls',
   'sanitizeInlineSVGMarkup','sanitizeSVGNode','registerInlineSVGIcon','applyDisplaySettings','normalizeHexColor'];
@@ -44,7 +44,8 @@ const canWriteMedia=()=>false,isRootUser=()=>false,isLibraryBuildBlocking=()=>fa
 const noop=()=>{}, showAlbumContextMenu=noop,addLongPress=noop,setHashView=noop,syncNavActiveView=noop,syncAlbumToolbarLayout=noop,bindAlbumKindFilterControl=noop,bindMediaKindFilterControl=noop,bindSelectionBarHandlers=noop,openCreateAlbumModal=noop,openSmartAlbumModal=noop,renderAlbumDetailBottomActionControls=()=>'',renderSelectionBarMarkup=()=>'',renderAlbumKindFilterControl=()=>'',updateLoadMoreUI=noop,observeLoadMore=noop,maybeLoadMoreImmediately=noop,requestVisibleThumbnailWarmup=noop,focusPendingAlbumPhoto=async()=>{},renderAlbumGroups=noop,loadMoreAlbumBefore=noop,albumUsesManualBeforeLoading=()=>false;
 const disconnectLoadMoreObserver=noop;
 const renderMediaKindFilterControl=()=>'';
-let backCalls=0;
+const albumCardCursors=new Map();
+const _ctxMenu=null;
 function switchView(view){state.view=view;return renderAlbums()}
 async function loadMoreAlbumPhotos(){document.querySelector('#album-groups').innerHTML='<div class="photo-grid"><div class="photo-thumb" style="height:220px"><img src="'+videoPosterPlaceholder+'"></div></div>';state.albumHasMore=false}
 ${helpers.map(actual).join('\n')}
@@ -146,9 +147,9 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
     const fullWidth=Math.abs(button.getBoundingClientRect().width-button.parentElement.getBoundingClientRect().width)<1;
     panel.remove();return fullWidth;
   })()`),true,'Follow theme fills its settings row');
-  await evaluate("document.documentElement.dataset.theme='';scrollTo(0,500);openAlbumDetail(state.albums[0])");
+  await evaluate("document.documentElement.dataset.theme='';scrollTo(0,160); $('[data-album-card-key=\"1\"]').click()");
   assert.equal(await evaluate("document.querySelector('#topbar-leading').childElementCount"),0,'album details clear the previous topbar action');
-  await evaluate('scrollTo(0,300);openAlbumDetail(state.albums.find(a=>a.id===201))');
+  await evaluate('scrollTo(0,100); $(\'[data-album-card-key="201"]\').click()');
   await evaluate('pointer("pointerdown",30);pointer("pointermove",120)');
   assert.equal(await evaluate('document.documentElement.classList.contains("page-back-swiping")'),true);
   assert.equal(await evaluate('document.querySelector(".page-swipe-foreground").style.transform'),'translate3d(90px, 0px, 0px)');
@@ -164,10 +165,10 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
   await sleep(32);const beforeGrab=await evaluate('document.querySelector(".page-swipe-foreground")?.style.transform');
   assert.ok(beforeGrab);
   await evaluate('pointer("pointerdown",35);pointer("pointermove",250);pointer("pointerup",250)');await settle();
-  assert.equal(await evaluate('state.currentAlbumID'),1);assert.equal(await evaluate('Math.round(scrollY)'),300);
+  assert.equal(await evaluate('state.currentAlbumID'),1);assert.equal(await evaluate('Math.round(scrollY)'),100);
   assert.equal(await evaluate('document.querySelectorAll(".page-swipe-preview,.page-swipe-foreground").length'),0);
   await evaluate('pointer("pointerdown",30);pointer("pointermove",250);pointer("pointerup",250)');await settle();
-  assert.equal(await evaluate('state.view'),'albums');assert.equal(await evaluate('Math.round(scrollY)'),500);
+  assert.equal(await evaluate('state.view'),'albums');assert.equal(await evaluate('Math.round(scrollY)'),160);
   assert.equal(await evaluate('previewSVGReferencesValid("#app")'),true,'live icons own their clips after swipe handoff');
   const subtitles=await evaluate(`(() => {
     const album={id:991,name:'List album',source_kind:'folder',source_rel_path:'Long album subtitle '.repeat(60)};
@@ -214,5 +215,24 @@ test('real browser: measured fades, phone parent swipe, cancellation, handoff an
   await send('Emulation.setTouchEmulationEnabled',{enabled:false});
   await evaluate('pointer("pointerdown",30);pointer("pointermove",250)');
   assert.equal(await evaluate('document.querySelector(".page-swipe-foreground")===null'),true);
+  const albumCursor = await evaluate(`(async () => {
+    switchView('albums');
+    const press = key => handleAlbumGridKeyboard(new KeyboardEvent('keydown', {key, cancelable:true}));
+    scrollTo(0, 0);
+    press('w');
+    press('s');
+    const focused = $('.album-card-focused');
+    const albumID = focused.dataset.albumCardKey;
+    const before = focused.getBoundingClientRect().top;
+    press('Enter');
+    if (String(state.currentAlbumID) !== albumID) return {opened:false};
+    await returnToAlbumParent();
+    const restored = $('.album-card-focused');
+    return {opened:true, sameCard:restored.dataset.albumCardKey === albumID,
+      drift: Math.abs(before - restored.getBoundingClientRect().top)};
+  })()`);
+  assert.equal(albumCursor.opened, true);
+  assert.equal(albumCursor.sameCard, true);
+  assert.ok(albumCursor.drift <= 1);
   assert.deepEqual(await evaluate('window.errors'),[]);
  });

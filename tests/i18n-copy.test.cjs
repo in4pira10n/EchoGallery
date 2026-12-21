@@ -70,9 +70,7 @@ test('batch library editor scrolls its results and uses English labels', () => {
   assert.equal(englishCatalog.app.interface.s_2918633ac8, 'Explore');
 });
 
-test('library editor Enter activates Switch and timeline order confirmation is translated', () => {
-  const editor = appSource.slice(appSource.indexOf('function openLibraryEditorModal('), appSource.indexOf('\nfunction syncActiveLibrarySelect', appSource.indexOf('function openLibraryEditorModal(')));
-  assert.match(editor, /event\.key !== 'Enter'[\s\S]*?const action = editing && switchButton[\s\S]*?action\.click\(\)/);
+test('timeline order confirmation is translated', () => {
   for (const [copy, title, confirm] of [
     [catalog, '反转时间线顺序', '切换'],
     [englishCatalog, 'Reverse timeline order', 'Switch'],
